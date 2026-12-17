@@ -352,13 +352,38 @@
     notice.id = 'ov-pair';
     notice.setAttribute('aria-live', 'polite');
     header?.after(notice);
+    const welcome = document.querySelector('#pair-welcome');
+    const pairNow = document.querySelector('#pair-now');
+    const pairStatus = document.querySelector('#pair-status');
+    // Offer pairing once on launch. Never interrupt a draft, an expiry or an incoming request.
+    let startup = document.documentElement.classList.contains('desktop');
+    function skipWelcome() { startup = false; }
+    document.addEventListener('pointerdown', skipWelcome, {once:true, capture:true});
+    document.addEventListener('keydown', skipWelcome, {once:true, capture:true});
+    document.querySelector('#pair-later').onclick = () => welcome.close();
+    document.querySelector('#pair-close').onclick = () => welcome.close();
+    function offerPairing() {
+        if (['desktop','retry','request','prompt','cooldown'].includes(pairState) &&
+                !document.querySelector('dialog[open], #help-guide') && !document.querySelector('#input')?.value) {
+            pairNow.disabled = notice.disabled;
+            pairStatus.hidden = !notice.disabled;
+            pairStatus.textContent = notice.disabled ? notice.textContent : '';
+            welcome.showModal();
+        }
+    }
+    window.addEventListener('desktop-reopened', offerPairing);
+    pairNow.onclick = event => {
+        if (!event.isTrusted || pairNow.disabled) return;
+        welcome.close();
+        startPair(event);
+    };
     let pairState = '';
     function showPair(state, seconds = 0) {
         const labels = {
             checking: 'Checking desktop approvals…',
             offline: 'Prompts are in the terminal · View pairing setup',
             code: 'Pair with your private code to review agent requests here →',
-            desktop: 'Pair to review agent requests here →',
+            desktop: 'Pair to enable in-app approvals · Requests can wait up to 5 minutes →',
             waiting: 'Waiting for Ubuntu… Only use the system dialog',
             request: seconds > 0 && seconds < 26 ? 'Previous window disconnected · Recovery in ' + seconds + ' s' :
                 'Check the paired window or close it to pair here',
@@ -372,6 +397,18 @@
         notice.hidden = state === 'paired';
         notice.disabled = ['checking','waiting','request','prompt','cooldown'].includes(state);
         notice.textContent = labels[state] || '';
+        const canPair = state === 'desktop' || state === 'retry';
+        notice.classList.toggle('needs-pair', canPair);
+        if (startup && state !== 'checking') {
+            startup = false;
+            offerPairing();
+        }
+        if (welcome.open) {
+            if (state === 'paired' || state === 'offline' || state === 'reconnecting') welcome.close();
+            pairNow.disabled = !canPair;
+            pairStatus.hidden = canPair;
+            pairStatus.textContent = canPair ? '' : notice.textContent;
+        }
         list.querySelectorAll('.ov-save').forEach(updateSave);
     }
     showPair('checking');

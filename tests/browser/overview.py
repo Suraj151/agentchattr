@@ -84,7 +84,7 @@ class Fixture(SimpleHTTPRequestHandler):
             return super().do_GET()
         if path == "/pair-mode":
             mode = "owner.html?code" not in self.headers.get("Referer", "")
-            body, mime = json.dumps({"desktop":mode, "reason":Fixture.block, "seconds":5}).encode(), "application/json"
+            body, mime = json.dumps({"desktop":mode, "reason":Fixture.block, "seconds":5, "waiting":int(self.masked.is_set() and self.headers.get("X-Pair-Standby")=="1")}).encode(), "application/json"
         elif path == "/pending" and self.headers.get("X-Owner") == "synthetic":
             if self.expired.is_set():
                 return self.send_error(403)
@@ -195,9 +195,55 @@ def exercise(ws, url):
         assert evaluate("document.querySelector('#result').textContent.includes('No requests to answer here')")
         evaluate("sessionStorage.clear()")
         print("Synthetic pairing passed", mode)
+    def click(selector):
+        x, y = evaluate(f"(() => {{const r=document.querySelector('{selector}').getBoundingClientRect();return [r.left+r.width/2,r.top+r.height/2]}})()")
+        for kind in ("mousePressed", "mouseReleased"):
+            call("Input.dispatchMouseEvent", type=kind, x=x, y=y, button="left", clickCount=1)
+
     for width, height in [(1280, 800), (375, 812)]:
         call("Emulation.setDeviceMetricsOverride", width=width, height=height,
              deviceScaleFactor=1, mobile=width < 500)
+        call("Page.navigate", url=f"{url}/?desktop=1&width={width}")
+        wait_for("document.querySelector('#pair-welcome')?.open")
+        assert evaluate("!sessionStorage.getItem('owner') && document.querySelector('#pair-welcome').scrollWidth <= document.querySelector('#pair-welcome').clientWidth")
+        assert evaluate("document.querySelector('#pair-info').innerText.includes('Without pairing')")
+        click('#pair-close')
+        assert evaluate("!document.querySelector('#pair-welcome').open")
+        evaluate("window.dispatchEvent(new Event('desktop-reopened'))")
+        wait_for("document.querySelector('#pair-welcome').open")
+        click('#pair-later')
+        wait_for("!document.querySelector('#pair-welcome').open && !!document.querySelector('#ov-pair.needs-pair')")
+        evaluate("document.dispatchEvent(new Event('visibilitychange'))")
+        time.sleep(.2)
+        assert evaluate("!document.querySelector('#pair-welcome').open && !sessionStorage.getItem('owner')")
+        Fixture.masked.set()
+        wait_for("document.querySelector('#approvals-toggle.ov-pending')?.textContent === 'Approvals (1)'")
+        assert evaluate("!document.querySelector('dialog[open]')")
+        click('#approvals-toggle')
+        wait_for("document.querySelector('#approvals-dialog').open")
+        frameDoc = "document.querySelector('#ov-panel').contentDocument"
+        wait_for(frameDoc + ".querySelector('#result').innerText.includes('1 waiting')")
+        assert evaluate("!" + frameDoc + ".querySelector('main button')")
+        evaluate(frameDoc + ".querySelector('form button').click()")
+        wait_for(frameDoc + ".querySelector('main').innerText.includes('Review privately')")
+        assert evaluate("!" + frameDoc + ".querySelector('main').innerText.includes('Run once')")
+        Fixture.masked.clear()
+        wait_for("document.querySelector('#approvals-toggle').textContent === 'Approvals'")
+        evaluate("document.querySelector('#approvals-close').click(); sessionStorage.clear()")
+        print("Held request appears only after pairing", width, flush=True)
+        call("Page.navigate", url=f"{url}/?desktop=1&again={width}")
+        wait_for("document.querySelector('#pair-welcome')?.open")
+        click('#pair-now')
+        wait_for("document.querySelector('#ov-pair').hidden && !document.querySelector('#pair-welcome').open && sessionStorage.getItem('owner') === 'synthetic'")
+        call("Page.navigate", url=f"{url}/?desktop=1&paired={width}")
+        wait_for(f"location.search.endsWith('paired={width}') && document.querySelector('#ov-pair')?.hidden")
+        assert evaluate("!document.querySelector('#pair-welcome').open")
+        Fixture.expired.set()
+        wait_for("!!document.querySelector('#ov-pair.needs-pair')")
+        assert evaluate("!document.querySelector('#pair-welcome').open")
+        Fixture.expired.clear()
+        evaluate("sessionStorage.clear()")
+        print("Startup pairing, dismissal, reload and expiry passed", width, flush=True)
         call("Page.navigate", url=f"{url}/?width={width}")
         for _ in range(100):
             if evaluate(f"location.search === '?width={width}' && document.readyState === 'complete'"):
@@ -211,13 +257,13 @@ def exercise(ws, url):
             return r.left >= 0 && r.right <= innerWidth && r.width > 0 &&
                 b.contains(document.elementFromPoint(r.x+r.width/2, r.y+r.height/2));
         })()"""), f"Overview button inaccessible at {width}px"
-        wait_for("document.querySelector('#ov-pair')?.textContent.startsWith('Pair to review')")
+        wait_for("document.querySelector('#ov-pair')?.textContent.startsWith('Pair to enable')")
         x, y = evaluate("(() => {const r=document.querySelector('#ov-pair').getBoundingClientRect();return [r.left+r.width/2,r.top+r.height/2]})()")
         for kind in ("mousePressed", "mouseReleased"):
             call("Input.dispatchMouseEvent", type=kind, x=x, y=y, button="left", clickCount=1)
         wait_for("document.querySelector('#ov-pair').hidden")
         Fixture.expired.set()
-        wait_for("!document.querySelector('#ov-pair').hidden && document.querySelector('#ov-pair').textContent.startsWith('Pair to review')")
+        wait_for("!document.querySelector('#ov-pair').hidden && document.querySelector('#ov-pair').textContent.startsWith('Pair to enable')")
         Fixture.expired.clear()
         print("Top-bar pairing and expiry passed", width)
         evaluate("document.querySelector('#overview-toggle').click()")

@@ -156,16 +156,24 @@ async function checkBlock() {
     if (checkBlock.busy) return;
     checkBlock.busy = true;
     try {
-        const r = await fetch('/pair-mode', {cache:'no-store', signal:AbortSignal.timeout(5000)});
+        const r = await fetch('/pair-mode', {cache:'no-store', signal:AbortSignal.timeout(5000),
+            headers:{'X-Pair-Standby':'1'}});
         if (!r.ok) throw Error();
-        showBlock(await r.json());
+        const info = await r.json();
+        if (key || pairing) return;
+        const count = Number.isInteger(info.waiting) ? info.waiting : 0;
+        parent.postMessage({type:'approval-count', count}, '*');
+        showBlock(info);
+        if (count && !blocked) {
+            statusLine.textContent = count + ' waiting. Pair now to review before the original five-minute deadline.';
+        }
     } catch {
-        statusLine.textContent = 'Checking the connection to the approval panel…';
+        if (!key && !pairing) statusLine.textContent = 'Checking the connection to the approval panel…';
     } finally { checkBlock.busy = false; }
 }
 async function refresh() {
     if (pairing) return;
-    if (blocked) return checkBlock();
+    if (!key && desktop) { form.hidden = false; return checkBlock(); }
     form.hidden = !!key;
     if (!key) {
         if (state !== 'retry') publish(desktop ? 'desktop' : 'code');
@@ -231,7 +239,7 @@ form.onsubmit = async e => {
     }
 };
 async function init() {
-    const response = await fetch('/pair-mode', {cache:'no-store'});
+    const response = await fetch('/pair-mode', {cache:'no-store', headers:key ? {} : {'X-Pair-Standby':'1'}});
     // Older code-only servers have no mode endpoint.
     if (response.status !== 404 && !response.ok) throw Error();
     const info = response.ok ? await response.json() : {};

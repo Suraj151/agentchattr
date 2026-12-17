@@ -334,6 +334,7 @@ class DesktopUi:
         self._last_title = None
         self._tray_snapshot = None
         self.quitting = False
+        self._in_tray = False
         self.owns_server = False  # desktop.py sets True when it started the server
         self.tray = None
         self._tray_factory = tray_factory or _Tray
@@ -360,6 +361,17 @@ class DesktopUi:
         try:
             self.window.show()
             self.window.restore()
+            if self._in_tray and not self._asking.is_set():
+                self._in_tray = False
+                # Tray actions can run on the GUI thread. Never block it on JavaScript.
+                threading.Thread(target=self._notify_reopened, daemon=True).start()
+        except Exception:
+            pass
+
+    def _notify_reopened(self):
+        try:
+            if not self.quitting and origin(self.window.get_current_url()) == origin(self.server_url):
+                self.window.run_js("window.dispatchEvent(new Event('desktop-reopened'))")
         except Exception:
             pass
 
@@ -393,6 +405,7 @@ class DesktopUi:
                 return True
             self.confirm_quit()
             return False
+        self._in_tray = True
         self.window.hide()
         return False
 

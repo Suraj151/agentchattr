@@ -128,13 +128,26 @@ def create_panel(code, timeout=300, key=None, *, authenticate=None):
             return {"reason": "cooldown", "seconds": int(remaining) + 1}
         return {}
 
+    # A native, unpaired panel can advertise its presence, never read a
+    # request or decide it. Keep this separate from the paired owner's lease.
+    standby_until = 0.0
+
+    def owner_present():
+        return session and time.monotonic() < min(active_until, expires)
+
     @app.get("/pair-mode")
-    async def mode():
-        return {"desktop": authenticate is not None, **pair_block()}
+    async def mode(request: Request):
+        nonlocal standby_until
+        status = {"desktop": authenticate is not None, **pair_block()}
+        if (app_proof is not None and request.headers.get("x-pair-standby") == "1"
+                and not owner_present()):
+            standby_until = time.monotonic() + 12
+            status["waiting"] = sum(not future.done() for _, future in pending.values())
+        return status
 
     @app.post("/pair-desktop")
     async def pair_desktop(request: Request, body: dict):
-        nonlocal pairing, retry_at, session, expires, active_until
+        nonlocal pairing, retry_at, session, expires, active_until, standby_until
         if authenticate is None or body != {"pair": True}:
             return Response(status_code=403)
         if block := pair_block():
@@ -144,6 +157,7 @@ def create_panel(code, timeout=300, key=None, *, authenticate=None):
             if not await authenticate() or await request.is_disconnected() or active_request():
                 return Response(status_code=403)
             # Rotate atomically. Existing futures and deadlines stay intact.
+            standby_until = 0.0
             active_until = time.monotonic() + 30
             session = secrets.token_urlsafe(32)
             expires = time.monotonic() + 8 * 3600
@@ -177,12 +191,13 @@ def create_panel(code, timeout=300, key=None, *, authenticate=None):
         return reply
 
     async def wait_for_owner(request: Request, body: dict):
-        if authenticate is not None and time.monotonic() >= active_until:
+        awaiting_pair = authenticate is not None and not owner_present()
+        if awaiting_pair and (app_proof is None or (not pairing and time.monotonic() >= standby_until)):
             return {"decision": "defer"}
         provider, tool, detail = (body.get(k) for k in ("provider", "tool", "detail"))
         if (provider not in ("codex", "claude") or not isinstance(tool, str) or
                 not 0 < len(tool) <= 128 or not isinstance(detail, str) or not detail.strip() or
-                not session or time.monotonic() >= expires or len(pending) >= 8):
+                (not awaiting_pair and (not session or time.monotonic() >= expires)) or len(pending) >= 8):
             return {"decision": "defer"}
         key = secrets.token_urlsafe(24)
         future = asyncio.get_running_loop().create_future()
@@ -194,6 +209,11 @@ def create_panel(code, timeout=300, key=None, *, authenticate=None):
             while time.monotonic() < end:
                 if await request.is_disconnected():
                     break
+                if awaiting_pair:
+                    if owner_present():
+                        awaiting_pair = False
+                    elif not pairing and time.monotonic() >= standby_until:
+                        break
                 done, _ = await asyncio.wait([future], timeout=max(0, min(0.5, end - time.monotonic())))
                 if done:
                     return future.result()

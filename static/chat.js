@@ -4736,7 +4736,9 @@ window.closeHelp = closeHelp;
 // Auto-show on first visit
 function initHelpTour() {
     if (!localStorage.getItem('help_seen')) {
-        setTimeout(openHelp, 2500);
+        setTimeout(() => {
+            if (!document.querySelector('dialog[open]') && !document.querySelector('#input')?.value) openHelp();
+        }, 2500);
     }
 }
 

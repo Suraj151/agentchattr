@@ -110,3 +110,25 @@
 #agent-status .status-pill:not(.pending) .status-dot {background: var(--text-dim); transition: none}
 #agent-status .status-pill.working .status-dot {background: var(--success)}
 #agent-status .status-pill.ov-terminal .status-dot {background: #ffcc61}
+
+#ov-pair.needs-pair { background:#ffda85; color:#2b210e; border-color:#d69b30; }
+#ov-pair.needs-pair:hover, #ov-pair.needs-pair:focus-visible { background:#ffe5ad; }
+#pair-welcome {
+    box-sizing:border-box; width:min(448px, 92vw); max-height:90dvh; margin:auto;
+    padding:clamp(18px, 4vw, 28px); border:1px solid var(--border-strong); border-radius:18px;
+    background:var(--bg-header); color:var(--text); box-shadow:0 16px 54px #0005;
+    font:14px/1.5 system-ui; overflow:auto;
+}
+#pair-welcome::backdrop { background:rgba(5,5,14,.7); }
+#pair-welcome strong { display:inline-block; border-radius:6px; padding:3px 9px; font-size:12px; background:#ffda85; color:#2b210e; }
+#pair-welcome h2 { margin:14px 0 10px; font-size:22px; line-height:1.2; }
+#pair-welcome p { margin:10px 0; }
+#pair-existing { padding:10px 12px; background:var(--bg-input); border-radius:8px; }
+#pair-welcome div { display:flex; flex-wrap:wrap; gap:10px; margin-top:22px; }
+#pair-welcome button { flex:1 0 auto; font:600 14px system-ui; padding:11px 14px; border-radius:9px;
+    color:var(--text); background:var(--bg-input); border:1px solid var(--border-strong); cursor:pointer; }
+#pair-welcome #pair-now { color:#fff; background:#6040c5; border-color:#896bec; }
+#pair-welcome button:hover { filter:brightness(1.15); }
+#pair-welcome button:disabled { opacity:.55; cursor:wait; }
+
+#pair-welcome #pair-close { float:right; padding:0 7px; font-size:21px; line-height:26px; }

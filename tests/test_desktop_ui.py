@@ -248,6 +248,18 @@ class WindowTests(unittest.TestCase):
         self.assertTrue(ui.window.hidden)
         self.assertFalse(ui.quitting)
 
+    def test_reopen_only_after_tray_close(self):
+        import threading
+        ui, _ = make()
+        notified = threading.Event()
+        ui.window.run_js = lambda script: notified.set() if "desktop-reopened" in script else None
+        ui.show()
+        self.assertFalse(notified.is_set())
+        ui.window.events.closing.fire()
+        ui.show()
+        self.assertTrue(notified.wait(2))
+        self.assertFalse(ui._in_tray)
+
     def test_close_without_tray_quits_when_nothing_active(self):
         ui, _ = make([dict(ROWS[1])], tray=False)  # only an idle agent
         ui.tick()

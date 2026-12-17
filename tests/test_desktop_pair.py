@@ -184,3 +184,140 @@ class DesktopTests(unittest.IsolatedAsyncioTestCase):
             launch.return_value.wait.return_value = 1
             self.assertFalse(await desktop_auth())
             self.assertEqual(launch.call_args.args[:3], ("/usr/bin/pkcheck", "--action-id", "org.agentchattr.pair"))
+
+
+class HeldBeforePairingTests(unittest.IsolatedAsyncioTestCase):
+    """A request that arrives while an open desktop is not yet paired waits for pairing.
+
+    Contract (owner_panel): only the native app (owner-app proof) can announce standby, via
+    GET /pair-mode with X-Pair-Standby: 1, and it sees only a count. The announcement lasts 12 s.
+    Without a fresh announcement an unpaired panel defers at once. A held request is decided only
+    by the session paired afterwards, and still defers to the terminal at its deadline.
+    """
+
+    SECRET = b"k" * 32
+    DETAIL = "rm -rf build/held-request-sample"
+
+    async def asyncSetUp(self):
+        import hmac
+        self.hmac = hmac
+        self.auth = AsyncMock(return_value=True)
+        self.timeout = 300
+
+    def panel(self, timeout=300):
+        app = create_panel(None, timeout=timeout, key=self.SECRET, authenticate=self.auth)
+        transport = httpx.ASGITransport(app=app)
+        proof = self.hmac.digest(self.SECRET, b"AgentChattr desktop owner v1", "sha256").hex()
+        desk = httpx.AsyncClient(transport=transport, base_url=ORIGIN,
+                                 headers={"Origin": ORIGIN, "X-AgentChattr-Owner-App": proof})
+        hook = httpx.AsyncClient(transport=transport, base_url=ORIGIN)
+        self.addAsyncCleanup(desk.aclose)
+        self.addAsyncCleanup(hook.aclose)
+        return desk, hook
+
+    def signed(self, hook, body):
+        import json, secrets
+        raw = json.dumps(body).encode()
+        nonce = secrets.token_hex(24)
+        sig = self.hmac.digest(self.SECRET, nonce.encode() + raw, "sha256").hex()
+        return hook.post("/request", content=raw, headers={
+            "Content-Type": "application/json", "X-Nonce": nonce, "X-Signature": sig})
+
+    def body(self, **extra):
+        return {"provider": "claude", "tool": "Bash", "detail": self.DETAIL, **extra}
+
+    async def standby(self, desk):
+        r = await desk.get("/pair-mode", headers={"X-Pair-Standby": "1"})
+        self.assertEqual(r.status_code, 200)
+        return r
+
+    async def wait_count(self, desk, n):
+        for _ in range(100):
+            r = await self.standby(desk)
+            if r.json().get("waiting") == n:
+                return r
+            await asyncio.sleep(.01)
+        self.fail(f"waiting never reached {n}: {r.json()}")
+
+    async def test_no_standby_defers_immediately(self):
+        desk, hook = self.panel()
+        r = await asyncio.wait_for(self.signed(hook, self.body()), 2)
+        self.assertEqual(r.json(), {"decision": "defer"})
+
+    async def test_held_request_shown_after_pairing_and_decided(self):
+        desk, hook = self.panel()
+        await self.standby(desk)
+        task = asyncio.create_task(self.signed(hook, self.body()))
+        seen = await self.wait_count(desk, 1)
+        # Before authentication: a count only, never the request itself.
+        for secret in (self.DETAIL, "Bash", "claude"):
+            self.assertNotIn(secret, seen.text)
+        self.assertEqual((await desk.get("/pending")).status_code, 403)
+        self.assertFalse(task.done())
+        owner = {"X-Owner": (await desk.post("/pair-desktop", json={"pair": True})).json()["owner"]}
+        records = (await desk.get("/pending", headers=owner)).json()
+        self.assertEqual([(r["tool"], r["detail"]) for r in records], [("Bash", self.DETAIL)])
+        ok = await desk.post("/decide", headers=owner, json={"id": records[0]["id"], "decision": "allow"})
+        self.assertEqual(ok.status_code, 200)
+        reply = await asyncio.wait_for(task, 2)
+        self.assertEqual(reply.json()["decision"], "allow")
+        self.assertIn("X-Reply", reply.headers)
+
+    async def test_held_request_cannot_be_decided_without_the_new_session(self):
+        desk, hook = self.panel()
+        await self.standby(desk)
+        task = asyncio.create_task(self.signed(hook, self.body()))
+        await self.wait_count(desk, 1)
+        for headers in ({}, {"X-Owner": "guess"}):
+            r = await desk.post("/decide", headers=headers, json={"id": "x", "decision": "allow"})
+            self.assertEqual(r.status_code, 403)
+        # A browser or any client without the owner-app proof cannot announce standby either.
+        async with httpx.AsyncClient(transport=desk._transport, base_url=ORIGIN,
+                                     headers={"Origin": ORIGIN}) as browser:
+            self.assertEqual((await browser.get("/pair-mode", headers={"X-Pair-Standby": "1"})).status_code, 403)
+        self.assertFalse(task.done())
+        task.cancel()
+
+    async def test_unproven_standby_does_not_hold(self):
+        desk, hook = self.panel()
+        async with httpx.AsyncClient(transport=desk._transport, base_url=ORIGIN,
+                                     headers={"Origin": ORIGIN}) as browser:
+            await browser.get("/pair-mode", headers={"X-Pair-Standby": "1"})
+        r = await asyncio.wait_for(self.signed(hook, self.body()), 2)
+        self.assertEqual(r.json(), {"decision": "defer"})
+
+    async def test_standby_expires_after_12_seconds(self):
+        import time
+        desk, hook = self.panel()
+        with patch("owner_panel.time", wraps=time) as clock:
+            start = time.monotonic()
+            clock.monotonic.return_value = start
+            await self.standby(desk)
+            clock.monotonic.return_value = start + 13
+            r = await asyncio.wait_for(self.signed(hook, self.body()), 2)
+            self.assertEqual(r.json(), {"decision": "defer"})
+
+    async def test_unpaired_hold_fails_closed_at_deadline(self):
+        desk, hook = self.panel(timeout=1)
+        await self.standby(desk)
+        task = asyncio.create_task(self.signed(hook, self.body()))
+        await self.wait_count(desk, 1)
+        reply = await asyncio.wait_for(task, 5)
+        self.assertEqual(reply.json()["decision"], "defer")  # to the terminal, never allowed
+        self.auth.assert_not_awaited()
+
+    async def test_masked_request_is_held_for_private_review(self):
+        desk, hook = self.panel()
+        await self.standby(desk)
+        detail = "curl -H 'Authorization: [masked]' https://example.invalid"
+        task = asyncio.create_task(self.signed(hook, self.body(detail=detail, review=True)))
+        seen = await self.wait_count(desk, 1)
+        self.assertNotIn("Authorization", seen.text)
+        owner = {"X-Owner": (await desk.post("/pair-desktop", json={"pair": True})).json()["owner"]}
+        record = (await desk.get("/pending", headers=owner)).json()[0]
+        self.assertTrue(record["review"])
+        allow = await desk.post("/decide", headers=owner, json={"id": record["id"], "decision": "allow"})
+        self.assertEqual(allow.status_code, 400)  # masked: no plain Allow
+        ok = await desk.post("/decide", headers=owner, json={"id": record["id"], "decision": "review"})
+        self.assertEqual(ok.status_code, 200)
+        self.assertEqual((await asyncio.wait_for(task, 2)).json()["decision"], "review")

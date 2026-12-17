@@ -8,7 +8,7 @@
     <link rel="stylesheet" href="/static/sessions.css?v=223">
     <link rel="stylesheet" href="/static/jobs.css?v=225">
     <link rel="icon" href="/static/favicon.ico">
-    <link rel="stylesheet" href="/static/overview.css?v=14">
+    <link rel="stylesheet" href="/static/overview.css?v=16">
     <link rel="stylesheet" href="/static/desktop.css?v=4">
     <script src="/static/desktop.js?v=2"></script>
 </head>
@@ -382,12 +382,24 @@
     <script src="/static/jobs.js?v=226"></script>
     <script src="/static/channels.js?v=226"></script>
     <script src="/static/rules-panel.js?v=224"></script>
-    <script src="/static/chat.js?v=280"></script>
+    <script src="/static/chat.js?v=281"></script>
     <dialog id="agent-overview" aria-labelledby="overview-title">
         <div class="ov-top"><h2 id="overview-title">Agent overview</h2><button type="button" aria-label="Close overview" id="overview-close">×</button></div>
         <p id="overview-note" role="status"></p>
         <div id="overview-list"></div>
         <p class="ov-help">Activity reflects local session events. Context is estimated from the last request. A dash means the CLI has not reported a value.</p>
+    </dialog>
+    <dialog id="pair-welcome" aria-labelledby="pair-title" aria-describedby="pair-info pair-existing">
+        <button type="button" id="pair-close" aria-label="Close pairing reminder">×</button>
+        <strong>Approvals · Not paired</strong>
+        <h2 id="pair-title">Pair to enable in-app approvals</h2>
+        <p id="pair-info"><b>Without pairing, you can’t approve requests here.</b> You can still chat. Choose <b>Pair now</b> and confirm in Ubuntu to enable approvals for up to 8 hours.</p>
+        <p id="pair-existing">If you skip, open Approvals and pair within 5 minutes of a request. After it moves to the terminal, answer it there.</p>
+        <p id="pair-status" role="status" hidden></p>
+        <div>
+            <button type="button" id="pair-later" autofocus>Remind me later</button>
+            <button type="button" id="pair-now">Pair now</button>
+        </div>
     </dialog>
     <dialog id="approvals-dialog" aria-labelledby="approvals-title">
         <div class="ov-top"><h2 id="approvals-title">Approvals <span id="ov-count"></span></h2><button type="button" aria-label="Close approvals" id="approvals-close">×</button></div>
@@ -395,6 +407,6 @@
         <div id="ov-terminal-list"></div>
         <iframe id="ov-panel" title="Private owner decisions" hidden></iframe>
     </dialog>
-    <script src="/static/overview.js?v=27"></script>
+    <script src="/static/overview.js?v=30"></script>
 </body>
 </html>

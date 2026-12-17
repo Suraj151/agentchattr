@@ -53,7 +53,7 @@ with an owner and a status.
 
 ### 4. Approvals
 
-If you enabled approvals on Ubuntu, open **Approvals → Pair** and confirm in Ubuntu. Pair again after restarting the server or when the app asks.
+When the app opens on Ubuntu, choose **Pair now** and confirm in Ubuntu to review new requests here. Choose **Remind me later** or **×** to skip pairing until you reopen the app. If you skip pairing, the **Approvals** button counts waiting requests while the desktop is connected. Choose **Approvals → Pair** within five minutes of a request to review it. If it has already moved to the terminal, answer it there. Pair again after restarting the server or when the app asks.
 
 - **In the app**, a number on **Approvals** shows how many requests are waiting. Click it when you’re ready, within five minutes. If details are hidden, choose **Review privately** to see them before choosing **Allow once** or **Deny**.
 - **In the terminal**, look for the agent named in the yellow **Approval in terminal** message. Check that agent’s window if a request expires after five minutes or cannot open in the app. Claude Code may ask you to trust the room’s hooks on first launch.
