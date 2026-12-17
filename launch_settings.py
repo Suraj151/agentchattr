@@ -1,0 +1,152 @@
+"""Owner-confirmed settings for the next CLI launch. No shell evaluation."""
+import json
+import os
+import re
+import sys
+import tempfile
+import threading
+from pathlib import Path
+
+import claude_launch
+from claude_permission_hook import ask_panel
+
+MODES = {"claude": claude_launch.MODES, "codex": ("default", "read-only", "locked")}
+_locks = {name: threading.Lock() for name in MODES}
+
+
+def models(cli):
+    if cli == "claude":
+        return claude_launch.MODELS
+    root = Path(os.environ.get("CODEX_HOME") or Path.home() / ".codex")
+    try:
+        data = json.loads((root / "models_cache.json").read_text())
+        return ("default", *(m["slug"] for m in data["models"]
+                             if m.get("visibility") == "list" and
+                             re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9._-]{0,79}", m["slug"])))
+    except (OSError, ValueError, TypeError, AttributeError, KeyError):
+        return ("default",)
+
+
+def path_for(directory, cli):
+    if cli not in MODES:
+        raise ValueError("Unknown provider")
+    return Path(directory) / f"overview-{cli}.json"
+
+
+def read(directory, cli):
+    path = path_for(directory, cli)
+    settings = json.loads(path.read_text()) if path.exists() else {}
+    mode, model = settings.get("preset", "default"), settings.get("model", "default")
+    if mode not in MODES[cli]:
+        raise ValueError("Invalid permission preset")
+    return {"choices": MODES[cli], "preset": mode, "models": models(cli), "nextModel": model}
+
+
+def save(directory, cli, mode, model="default"):
+    path = path_for(directory, cli)
+    if mode not in MODES[cli] or model not in models(cli):
+        raise ValueError("Unknown selection")
+    with tempfile.NamedTemporaryFile(mode="w", dir=directory, delete=False) as tmp:
+        json.dump({"preset": mode, "model": model}, tmp)
+    os.replace(tmp.name, path)
+
+
+def propose(cfg, instances, body):
+    try:
+        base = instances[body["name"]]["base"]
+        cli = Path(cfg["agents"][base]["command"]).stem.lower()
+        directory = cfg["server"].get("data_dir", "./data")
+        model, mode = body["model"], body["preset"]
+        if cli not in MODES or mode not in MODES[cli] or model not in models(cli):
+            return "invalid"
+    except (TypeError, KeyError):
+        return "invalid"
+    lock = _locks[cli]
+    if not lock.acquire(blocking=False):
+        return "pending"
+    try:
+        old = read(directory, cli)
+        if (old["nextModel"], old["preset"]) == (model, mode):
+            return "saved"
+        detail = (f"Save settings for future {cli} launches in this installation?\n"
+                  f"Model  {old['nextModel']} → {model}\nPermissions  {old['preset']} → {mode}\n"
+                  "This persists until changed. No running process will restart.")
+        if mode in ("auto", "acceptEdits"):
+            detail += "\nThis mode may permit actions without prompting for each one."
+        reply = ask_panel("Save launch settings", detail, provider=cli)
+        if not reply or reply.get("decision") != "allow":
+            return "denied" if reply and reply.get("decision") == "deny" else "unpaired"
+        save(directory, cli, mode, model)
+        return "saved"
+    finally:
+        lock.release()
+
+
+def _replace(args, flags, value):
+    result = []
+    it = iter(args)
+    for arg in it:
+        if arg in flags:
+            if next(it, None) is None:
+                raise ValueError("Missing flag value")
+        elif not any(arg.startswith(flag + "=") for flag in flags):
+            result.append(arg)
+    return result + [flags[0], value]
+
+
+CHAT_TOOLS = ("chat_read", "chat_send", "chat_claim", "chat_who", "chat_channels", "chat_join")
+
+
+def room_chat_args(directory, project_dir, cli):
+    directory = Path(directory)
+    marker = directory / "desktop-pairing.json"
+    room = directory / "desktop-room"
+    if (cli not in MODES or not marker.is_file() or marker.is_symlink()
+            or room.is_symlink() or room.resolve() != Path(project_dir).resolve()):
+        return []
+    if json.loads(marker.read_text()).get("chat_access") is not True:
+        return []
+    if cli == "claude":
+        return ["--allowedTools", *("mcp__agentchattr__" + t for t in CHAT_TOOLS)]
+    return [arg for tool in CHAT_TOOLS for arg in
+            ("-c", f'mcp_servers.agentchattr.tools.{tool}.approval_mode="approve"')]
+
+
+def launch_args(directory, cli, args):
+    if cli not in MODES:
+        return args
+    data = read(directory, cli)
+    mode, model = data["preset"], data["nextModel"]
+    if model not in data["models"]:
+        print("Saved model unavailable. Using launcher model.", file=sys.stderr)
+        model = "default"
+    if mode == model == "default":
+        return args
+    out = list(args)
+    if model != "default":
+        out = _replace(out, ("--model", "-m"), model)
+    if mode == "default":
+        return out
+    if any(a in ("--dangerously-skip-permissions", "--dangerously-bypass-approvals-and-sandbox",
+                 "--full-auto", "--yolo", "--approve-for-me") for a in args):
+        raise ValueError("Launch flags conflict with preset")
+    if cli == "claude":
+        return _replace(out, ("--permission-mode",), mode)
+    for i, arg in enumerate(args):
+        if arg in ("--sandbox", "-s") and args[i+1:i+2] != ["read-only"]:
+            raise ValueError("Explicit sandbox conflicts with preset")
+        if arg.startswith(("--sandbox=", "-s=")) and arg.split("=", 1)[1] != "read-only":
+            raise ValueError("Explicit sandbox conflicts with preset")
+    out = _replace(out, ("--sandbox","-s"), "read-only")
+    out = _replace(out, ("--ask-for-approval", "-a"), "never" if mode == "locked" else "on-request")
+    return out
+
+
+if __name__ == "__main__":
+    # The installed launcher runs from its own app directory, with its original
+    # virtualenv, working directory and MCP registration arguments.
+    cli = sys.argv[1]
+    if cli not in MODES:
+        raise SystemExit("Unsupported launcher")
+    args = launch_args(Path.cwd() / "data", cli, sys.argv[2:])
+    os.execv(sys.executable, [sys.executable, "wrapper.py", cli, *args])

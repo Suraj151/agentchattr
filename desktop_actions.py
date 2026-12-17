@@ -1,0 +1,243 @@
+"""Native command palette. Actions navigate or fill a draft, never submit one."""
+from __future__ import annotations
+
+import json
+from pathlib import Path
+from typing import NamedTuple
+from urllib.parse import urlsplit
+
+
+class Action(NamedTuple):
+    label: str
+    control: str
+    text: str = ""
+
+
+ACTIONS = (
+    Action("Agent overview", "overview-toggle"),
+    Action("Approvals", "approvals-toggle"),
+    Action("Open the session launcher", "session-launch-btn"),
+    Action("Show or hide jobs", "jobs-toggle"),
+    Action("Show or hide pinned tasks", "pins-toggle"),
+    Action("Show or hide room rules", "rules-toggle"),
+    Action("Schedule a message", "schedule-btn"),
+    Action("Focus message composer", "input"),
+    Action("Draft a code review request", "input",
+           "Review the current changes. Report regressions and missing tests with file and line references. "),
+    Action("Draft a test request", "input",
+           "Verify the changes on the integration branch. Report the commands, failures, skips and any untested paths. "),
+    Action("Draft a handoff", "input",
+           "Summarize the goal, changes, test results, remaining blockers and who owns the next step. "),
+    Action("Show or hide settings", "settings-toggle"),
+    Action("Open help", "help-btn"),
+)
+
+
+def search(query):
+    terms = query.casefold().split()
+    return [a for a in ACTIONS if all(term in a.label.casefold() for term in terms)]
+
+
+def script(action, server_url):
+    if action not in ACTIONS:
+        raise ValueError("Unknown quick action")
+    url = urlsplit(server_url)
+    origin = f"{url.scheme}://{url.netloc}"
+    # Check origin and route in the same execution as the action. A draft may
+    # already contain text or a selected range, so append instead of replacing.
+    return """(() => {
+        if (location.origin !== %s || location.pathname !== '/') return false;
+        const el = document.getElementById(%s);
+        if (!el || el.disabled || document.querySelector('dialog[open]')) return false;
+        if (el.id !== 'input') { el.click(); return true; }
+        const draft = %s;
+        el.focus();
+        if (draft) {
+            if (el.value && !/\\s$/.test(el.value)) el.value += ' ';
+            el.value += draft;
+            el.setSelectionRange(el.value.length, el.value.length);
+            el.dispatchEvent(new Event('input', {bubbles: true}));
+        }
+        return true;
+    })()""" % (json.dumps(origin), json.dumps(action.control), json.dumps(action.text))
+
+
+def save_download(request, server_url, choose):
+    """Only handle room-generated file blobs, always with a user-selected destination."""
+    url = urlsplit(server_url)
+    if not request.url().toString().startswith("blob:" + url.scheme + "://" + url.netloc + "/"):
+        request.cancel()
+        return
+    name = request.suggestedFileName().replace("\\", "/").split("/")[-1]
+    if not name or name.startswith(".") or ":" in name or any(ord(c) < 32 for c in name):
+        name = "Attachment"
+    selected = choose(name)
+    if not selected:
+        request.cancel()
+        return
+    dest = Path(selected)
+    request.setDownloadDirectory(str(dest.parent))
+    request.setDownloadFileName(dest.name)
+    request.accept()
+
+
+def install_access(page, server_url, guest=False):
+    """Attach credentials in Qt only. They never enter a URL or the JS bridge."""
+    from qtpy.QtWebEngineCore import QWebEngineUrlRequestInterceptor
+    from desktop_ui import desktop_headers
+    from claude_permission_hook import KEY
+    import hmac
+    room = urlsplit(server_url)
+    owner = "127.0.0.1:8312"
+    panel_paths = {"/", "/assets/owner.js", "/assets/owner.css", "/pair-mode",
+                   "/pair-desktop", "/pending", "/decide", "/depart"}
+
+    class Access(QWebEngineUrlRequestInterceptor):
+        def interceptRequest(self, info):
+            url = info.requestUrl()
+            if url.scheme() != "http" or url.host() != "127.0.0.1" or url.userInfo():
+                return
+            if (url.authority() == room.netloc and url.path() == "/" and
+                    info.resourceType() == info.ResourceType.ResourceTypeMainFrame):
+                for name, value in desktop_headers(room.port).items():
+                    info.setHttpHeader(name.encode(), value.encode())
+            elif (not guest and room.netloc == "127.0.0.1:8300" and url.authority() == owner
+                  and url.path() in panel_paths and info.firstPartyUrl().authority() == room.netloc
+                  and info.firstPartyUrl().scheme() == "http"):
+                try:
+                    if KEY.is_symlink() or not KEY.is_file():
+                        return
+                    key = KEY.read_bytes()
+                except OSError:
+                    return
+                if len(key) == 32:
+                    proof = hmac.digest(key, b"AgentChattr desktop owner v1", "sha256").hex()
+                    info.setHttpHeader(b"X-AgentChattr-Owner-App", proof.encode())
+
+    access = Access(page)
+    page.setUrlRequestInterceptor(access)
+    return access
+
+
+def install(ui):
+    """Called on the pywebview worker. All Qt objects are created on the GUI thread."""
+    from qtpy import QtCore, QtGui, QtWidgets
+
+    def setup():
+        parent = ui.window.native
+        page = parent.webview.page()
+        ui.native_access = install_access(page, ui.server_url, getattr(ui.room_server, "guest", False))
+        page.setUrl(QtCore.QUrl(ui.server_url))
+        from desktop_agents import add_agents
+        def choose_destination(name):
+            folder = QtCore.QStandardPaths.writableLocation(QtCore.QStandardPaths.StandardLocation.DownloadLocation)
+            return QtWidgets.QFileDialog.getSaveFileName(parent, "Save file", str(Path(folder) / name))[0]
+        parent.webview.page().profile().downloadRequested.connect(
+            lambda req: save_download(req, ui.server_url, choose_destination))
+        menu = parent.menuBar().addMenu("Workspace")
+        parent.menuBar().setStyleSheet("""
+            QMenuBar { background:#14141f; color:#e3e2f1; padding:2px 8px; }
+            QMenuBar::item { padding:5px 10px; }
+            QMenuBar::item:selected, QMenu::item:selected { background:#45327d; color:white; }
+            QMenu { background:#1c1c2c; color:#ededfa; border:1px solid #39394e; padding:5px; }
+            QMenu::item { padding:7px 26px; }
+            QMenu::separator { background:#39394e; height:1px; margin:4px; }
+        """)
+        dialog = QtWidgets.QDialog(parent)
+        dialog.setWindowTitle("Quick actions")
+        dialog.setMinimumSize(460, 340)
+        dialog.resize(520, 410)
+        layout = QtWidgets.QVBoxLayout(dialog)
+        layout.setContentsMargins(16, 16, 16, 14)
+        layout.setSpacing(10)
+        edit = QtWidgets.QLineEdit()
+        edit.setPlaceholderText("Find an action…")
+        edit.setAccessibleName("Find an action")
+        edit.setClearButtonEnabled(True)
+        results = QtWidgets.QListWidget()
+        results.setAccessibleName("Matching actions")
+        hint = QtWidgets.QLabel()
+        layout.addWidget(edit)
+        layout.addWidget(results)
+        layout.addWidget(hint)
+        dialog.setStyleSheet("""
+            QDialog { background: #171724; }
+            QLabel { color: #bdbece; }
+            QLineEdit { color: #fafafa; background: #10101b; padding: 9px; border: 1px solid #a78bfa; border-radius: 6px; }
+            QListWidget { background: #171724; color: #eeeef8; border: 0; }
+            QListWidget::item { padding: 8px; border-radius: 4px; }
+            QListWidget::item:selected { background: #5733a3; color: white; }
+        """)
+
+        def refresh(text):
+            results.clear()
+            for action in search(text):
+                results.addItem(action.label)
+            results.setCurrentRow(0)
+            hint.setText("↑ ↓  Navigate     Enter  Select     Esc  Close     •     Drafts stay unsent"
+                         if results.count() else "No actions match. Try “review” or “jobs”.")
+
+        def choose():
+            row = results.currentRow()
+            if row < 0 or not dialog.isVisible():
+                return
+            action = search(edit.text())[row]
+            dialog.accept()
+            parent.webview.setFocus()
+            parent.webview.page().runJavaScript(script(action, ui.server_url))
+
+        def open_palette():
+            edit.clear()
+            refresh("")
+            dialog.open()
+            edit.setFocus()
+
+        for key, step in (("Down", 1), ("Up", -1)):
+            shortcut = QtGui.QShortcut(QtGui.QKeySequence(key), edit)
+            shortcut.setContext(QtCore.Qt.ShortcutContext.WidgetShortcut)
+            shortcut.activated.connect(lambda delta=step: results.setCurrentRow(
+                (results.currentRow() + delta) % max(1, results.count())))
+        edit.textChanged.connect(refresh)
+        edit.returnPressed.connect(choose)
+        results.itemClicked.connect(lambda _: choose())
+        results.itemActivated.connect(lambda _: choose())
+        action = QtGui.QAction("Quick actions…", parent)
+        action.setShortcut(QtGui.QKeySequence("Ctrl+K"))
+        action.triggered.connect(open_palette)
+        menu.addAction(action)
+        menu.addSeparator()
+        from desktop_rooms import add_controls
+        if not getattr(getattr(ui, "room_server", None), "guest", False):
+            add_agents(menu, ui)
+        add_controls(menu, ui)
+        menu.addSeparator()
+        menu.addAction("Quit AgentChattr…", ui.confirm_quit)
+        ui.workspace_menu = menu
+        # Preserve per-room scale without modifying the system display settings.
+        prefs = QtCore.QSettings(str(ui.data_dir / ".desktop" / "window.ini"),
+                                 QtCore.QSettings.Format.IniFormat)
+        view = parent.menuBar().addMenu("View")
+        def scale(percent):
+            percent = min(200, max(70, percent))
+            parent.webview.setZoomFactor(percent / 100)
+            prefs.setValue("zoom", percent)
+            reset.setText(f"Actual size  ({percent}%)")
+        def change(step):
+            scale(round(parent.webview.zoomFactor() * 100) + step)
+        plus = view.addAction("Zoom in")
+        plus.setShortcuts([QtGui.QKeySequence("Ctrl++"), QtGui.QKeySequence("Ctrl+=")])
+        plus.triggered.connect(lambda: change(10))
+        minus = view.addAction("Zoom out")
+        minus.setShortcut(QtGui.QKeySequence("Ctrl+-"))
+        minus.triggered.connect(lambda: change(-10))
+        reset = view.addAction("Actual size")
+        reset.setShortcut(QtGui.QKeySequence("Ctrl+0"))
+        reset.triggered.connect(lambda: scale(100))
+        try:
+            scale(int(prefs.value("zoom", 100)))
+        except (ValueError, TypeError):
+            scale(100)
+        ui.view_menu = view
+        ui.quick_actions = dialog
+
+    QtCore.QTimer.singleShot(0, QtWidgets.QApplication.instance(), setup)

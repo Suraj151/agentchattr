@@ -1,6 +1,8 @@
 """Entry point — starts MCP server (port 8200) + web UI (port 8300)."""
 
 import argparse
+import hashlib
+import os
 import asyncio
 import secrets
 import sys
@@ -33,6 +35,8 @@ def _parse_args():
 
 
 def main():
+    from config_loader import desktop_tools
+    desktop_tools()
     logging.basicConfig(
         level=logging.INFO,
         format="%(asctime)s [%(name)s] %(levelname)s: %(message)s",
@@ -60,6 +64,11 @@ def main():
     # Configure the FastAPI app (creates shared store)
     from app import app, configure, set_event_loop, store as _store_ref
     configure(config, session_token=session_token)
+
+    # Desktop-only UI: a fresh per-port key that only the desktop app can read.
+    import app as _app_module
+    import desktop_gate
+    _app_module.desktop_key = desktop_gate.new_key()  # saved to disk only after the port is bound
 
     # Share stores with the MCP bridge
     from app import store, rules, summaries, jobs, room_settings, registry, router as app_router, agents as app_agents, session_engine, session_store
@@ -98,8 +107,18 @@ def main():
 
     static_dir = ROOT / "static"
 
+    # A per-session discriminator lets an app opened from a second checkout
+    # distinguish this room without returning the local path to the browser.
+    room_tag = hashlib.sha256((session_token + os.path.normcase(str(data_dir.resolve()))).encode()).hexdigest()
+
+    from fastapi import Request as _Request
+
     @app.get("/")
-    async def index():
+    async def index(request: _Request):
+        key = _app_module.desktop_key
+        if not desktop_gate.is_desktop(request.headers, key):
+            # Ordinary browser tabs get a notice only: no session token, no room data.
+            return HTMLResponse(desktop_gate.NOTICE_HTML, status_code=403, headers={"Cache-Control": "no-store"})
         # Read index.html fresh each request so changes take effect without restart.
         # Inject the session token into the HTML so the browser client can use it.
         # This is safe: same-origin policy prevents cross-origin pages from reading
@@ -109,7 +128,10 @@ def main():
             "</head>",
             f'<script>window.__SESSION_TOKEN__="{session_token}";</script>\n</head>',
         )
-        return HTMLResponse(injected, headers={"Cache-Control": "no-store"})
+        response = HTMLResponse(injected, headers={"Cache-Control": "no-store", "X-AgentChattr-Room": room_tag})
+        response.set_cookie(desktop_gate.COOKIE, desktop_gate.cookie_value(key), httponly=True,
+                            samesite="strict", path="/")
+        return response
 
     app.mount("/static", StaticFiles(directory=str(static_dir)), name="static")
 
@@ -117,9 +139,18 @@ def main():
     @app.on_event("startup")
     async def on_startup():
         set_event_loop(asyncio.get_running_loop())
+        if (ROOT / "data/desktop-pairing.json").is_file() and host in ("localhost", "127.0.0.1") and port == 8300:
+            from desktop_setup import start_panel
+            app.state.owner_panel = await start_panel(ROOT)
         # Resume any sessions that were active before restart
         if session_engine:
             session_engine.resume_active_sessions()
+
+    @app.on_event("shutdown")
+    async def stop_owner_panel():
+        if getattr(app.state, "owner_panel", None):
+            from desktop_setup import stop_panel
+            await stop_panel(app.state.owner_panel)
 
     # Run web server
     import uvicorn
@@ -164,9 +195,21 @@ def main():
     # places at once, and stops sending to it.
     import uvicorn.config as _uvicorn_config
     ws_impl = "websockets-sansio" if "websockets-sansio" in getattr(_uvicorn_config, "WS_PROTOCOLS", {}) else "auto"
-    uvicorn.run(app, host=host, port=port, log_level="info", ws=ws_impl)
+    # Bind first, then publish the desktop key: a second server that cannot bind the
+    # port exits here and never replaces the running server's key file.
+    import socket as _socket
+    sock = _socket.socket(_socket.AF_INET6 if ":" in host else _socket.AF_INET)
+    sock.setsockopt(_socket.SOL_SOCKET, _socket.SO_REUSEADDR, 1)
+    try:
+        sock.bind((host, port))
+    except OSError as exc:
+        sock.close()
+        print(f"  Port {port} is not available: {exc}")
+        sys.exit(1)
+    desktop_gate.write_key(port, key=_app_module.desktop_key)
+    server = uvicorn.Server(uvicorn.Config(app, log_level="info", ws=ws_impl))
+    server.run(sockets=[sock])
 
 
 if __name__ == "__main__":
     main()
-

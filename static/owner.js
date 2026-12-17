@@ -1,0 +1,254 @@
+const form = document.querySelector('form');
+const statusLine = document.querySelector('#result');
+const cards = document.querySelector('main');
+let key = sessionStorage.getItem('owner') || '';
+let desktop = false;
+let pairing = false;
+window.addEventListener('pagehide', () => {
+    if (!desktop || !key) return;
+    fetch('/depart', {method:'POST', keepalive:true, cache:'no-store',
+        headers:{'Content-Type':'application/json', 'X-Owner':key}, body:'{}'}).catch(() => {});
+});
+const received = new Set();
+let previous = '';
+async function request(path, body) {
+    const r = await fetch(path, {
+        method: body ? 'POST' : 'GET',
+        headers: {'Content-Type':'application/json', 'X-Owner':key},
+        body: body && JSON.stringify(body), cache: 'no-store', signal: AbortSignal.timeout(path === '/pair-desktop' ? 65000 : 6000)
+    });
+    if (!r.ok) {
+        if (r.status === 403) {
+            received.clear();
+            sessionStorage.removeItem('owner');
+            key = '';
+            form.hidden = false;
+        }
+        if (r.status === 429 && desktop) {
+            const block = await r.json().catch(() => ({}));
+            throw Object.assign(Error('Check the previous window and Ubuntu prompt before retrying.'), {block});
+        }
+        if (path === '/pair-desktop' && r.status === 403) {
+            const info = await fetch('/pair-mode', {cache:'no-store', signal:AbortSignal.timeout(5000)});
+            const block = info.ok ? await info.json() : {};
+            throw Object.assign(Error('Pairing canceled or unavailable. Retry after 10 seconds.'), {block});
+        }
+        throw Error(r.status === 409 ? 'This request has expired.' : 'Pair again in the private panel.');
+    }
+    return r.json();
+}
+function item(tag, text) {
+    const el = document.createElement(tag);
+    el.textContent = text;
+    return el;
+}
+function show(record) {
+    const box = document.createElement('section');
+    const feedback = document.createElement('textarea');
+    feedback.maxLength = 1000;
+    feedback.placeholder = 'Optional feedback when declining';
+    feedback.setAttribute('aria-label', feedback.placeholder);
+    const who = record.provider === 'codex' ? 'Codex' : 'Claude';
+    const settings = record.tool === 'Save launch settings';
+    let title = who + ' requests permission for ' + record.tool;
+    let text = record.detail;
+    let allow = 'Allow once';
+    let data;
+    try { data = JSON.parse(record.detail); } catch { /* Plain text settings */ }
+    const input = data?.tool_input;
+    if (settings) {
+        title = 'Save ' + who + ' settings for future launches?';
+        allow = 'Save settings';
+    } else if (record.tool === 'Bash' && typeof input?.command === 'string') {
+        title = who + ' wants to run this command';
+        allow = 'Run once';
+        text = input.command;
+        if (typeof data.cwd === 'string') text += '\n\nFolder: ' + data.cwd;
+        if (input.description) text += '\n' + input.description;
+        if (Object.keys(input).some(k => !['description','command'].includes(k))) {
+            text += '\n\nOptions: ' + JSON.stringify({...input,command:undefined,description:undefined}, null, 2);
+        }
+    } else if (['Edit','Write','apply_patch'].includes(record.tool)) {
+        title = who + ' wants to change files';
+        allow = 'Apply once';
+        text = input?.patch || JSON.stringify(input, null, 2) || text;
+    }
+    const heading = item('strong', title);
+    box.append(heading, item('small', 'Until ' + new Date(1000*record.deadline).toLocaleTimeString()),
+               item('pre', text));
+    if (text !== record.detail) {
+        const details = document.createElement('details');
+        details.append(item('summary', 'Full request'), item('pre', record.detail));
+        box.append(details);
+    }
+    if (!settings) {
+        const note = document.createElement('details');
+        note.append(item('summary', 'Add feedback when declining'), feedback);
+        box.append(note);
+    }
+    const masked = record.detail.includes('[masked]');
+    if (masked) {
+        box.append(item('p', settings
+            ? 'Some details are hidden. Cancel and review your settings before saving.'
+            : record.review ? 'Some details are hidden. Review privately opens the full request on the agent’s desktop. Nothing is approved until you choose Allow once there.'
+            : 'Some details are hidden because they resemble a secret. Choose Use terminal to review the full request in ' + who + ' before deciding, or deny it here.'));
+    }
+    const choices = settings ? [['deny','Cancel']] : [['deny','Deny'],['defer','Use terminal']];
+    if (!masked) choices.push(['allow', allow]);
+    else if (!settings && record.review) choices.push(['review', 'Review privately']);
+    for (const [decision, label] of choices) {
+        const btn = item('button', label);
+        btn.type = 'button';
+        btn.onclick = async e => {
+            if (!e.isTrusted || record.deadline * 1000 <= Date.now()) return;
+            if (feedback.value && decision !== 'deny') {
+                statusLine.textContent = 'Choose Deny to send feedback, or clear it first.';
+                return;
+            }
+            box.querySelectorAll('button').forEach(b => b.disabled = true);
+            try {
+                await request('/decide', {id:record.id, decision, feedback:feedback.value});
+                box.remove();
+            } catch (err) {
+                statusLine.textContent = err.message;
+                box.remove();
+            }
+            previous = '';
+            refresh();
+        };
+        box.append(btn);
+    }
+    return box;
+}
+let state = 'checking', seconds = 0;
+function ready() { parent.postMessage({type:'owner-ready', state, seconds}, '*'); }
+function publish(next) {
+    state = next;
+    ready();
+}
+window.addEventListener('message', e => {
+    if (parent === window || e.source !== parent) return;
+    if (!['http://127.0.0.1:8300','http://localhost:8300','http://127.0.0.1:8311'].includes(e.origin)) return;
+    // The Approvals window just opened: show current requests now, not on the next tick.
+    if (e.data?.type === 'refresh') { ready(); refresh(); return; }
+    if (e.data?.type !== 'start-pair') return;
+    if (desktop && !key && !pairing && !blocked) form.requestSubmit();
+    else ready();
+});
+ready();
+setInterval(ready, 2000);
+let blocked = false;
+function showBlock(info) {
+    seconds = Number.isInteger(info.seconds) ? info.seconds : 0;
+    const messages = {
+        request: seconds > 0 && seconds < 26 ? 'Waiting for the paired window. Recovery in ' + seconds + ' s if it stays disconnected.' :
+            'Finish the request in the paired window or close it to pair here.',
+        prompt: 'An Ubuntu confirmation is already open. Cancel any unexpected prompt.',
+        cooldown: 'You can pair again in ' + info.seconds + ' s.'
+    };
+    blocked = Object.hasOwn(messages, info.reason);
+    form.querySelector('button').disabled = blocked;
+    statusLine.textContent = blocked ? messages[info.reason] + ' Pair unlocks automatically.' :
+        'Ready to pair. Click Pair to open the Ubuntu confirmation.';
+    publish(blocked ? info.reason : 'desktop');
+}
+async function checkBlock() {
+    if (checkBlock.busy) return;
+    checkBlock.busy = true;
+    try {
+        const r = await fetch('/pair-mode', {cache:'no-store', signal:AbortSignal.timeout(5000)});
+        if (!r.ok) throw Error();
+        showBlock(await r.json());
+    } catch {
+        statusLine.textContent = 'Checking the connection to the approval panel…';
+    } finally { checkBlock.busy = false; }
+}
+async function refresh() {
+    if (pairing) return;
+    if (blocked) return checkBlock();
+    form.hidden = !!key;
+    if (!key) {
+        if (state !== 'retry') publish(desktop ? 'desktop' : 'code');
+        return;
+    }
+    if (refresh.busy) return;
+    refresh.busy = true;
+    try {
+        const records = await request('/pending');
+        publish('paired');
+        const stamp = records.map(r => r.id).join(',') || 'empty';
+        if (stamp !== previous) {
+            previous = stamp;
+            const kept = new Map(Array.from(cards.children, node => [node.dataset.id, node]));
+            const nodes = records.map(r => {
+                const box = kept.get(r.id) || show(r);
+                box.dataset.id = r.id;
+                return box;
+            });
+            cards.replaceChildren(...nodes);
+            for (const record of records) {
+                if (record.tool !== 'Save launch settings') received.add(record.provider);
+            }
+            const signals = received.size ? 'CLI requests seen since reload from ' + [...received].join(', ')
+                : 'No CLI requests seen since reload. If prompts stay in a terminal, review its PermissionRequest hook in /hooks.';
+            statusLine.textContent = 'Paired in this window · ' +
+                (records.length ? records.length + ' awaiting your decision' : 'No requests to answer here') + ' · ' + signals;
+        }
+        parent.postMessage({type:'approval-count', count:records.length}, '*');
+    } catch (err) {
+        parent.postMessage({type:'approval-count',count:0,stamp:0}, '*');
+        publish(key ? 'reconnecting' : (desktop ? 'desktop' : 'code'));
+        previous = '';
+        cards.replaceChildren();
+        statusLine.textContent = err.message;
+    } finally { refresh.busy = false; }
+}
+form.onsubmit = async e => {
+    e.preventDefault();
+    if (pairing || key || blocked) return;
+    pairing = true;
+    if (desktop) publish('waiting');
+    const button = form.querySelector('button');
+    button.disabled = true;
+    statusLine.textContent = desktop ? 'Waiting for Ubuntu… Use only the system dialog.' : 'Pairing…';
+    try {
+        const response = desktop ? await request('/pair-desktop', {pair:true})
+            : await request('/pair', {code:form.elements.code.value.trim()});
+        key = response.owner;
+        sessionStorage.setItem('owner', key);
+        form.reset();
+    } catch (err) {
+        if (err.block?.reason) showBlock(err.block);
+        else {
+            if (desktop) publish('retry');
+            statusLine.textContent = err.message;
+        }
+    }
+    finally {
+        pairing = false;
+        button.disabled = blocked;
+        refresh();
+    }
+};
+async function init() {
+    const response = await fetch('/pair-mode', {cache:'no-store'});
+    // Older code-only servers have no mode endpoint.
+    if (response.status !== 404 && !response.ok) throw Error();
+    const info = response.ok ? await response.json() : {};
+    desktop = !!info.desktop;
+    if (desktop) {
+        form.querySelector('label').remove();
+        if (!key && info.reason) { form.hidden = false; showBlock(info); }
+        form.append(item('small', 'Confirm in Ubuntu for 8 hours. This replaces any previous pairing.'));
+    }
+    refresh();
+    setInterval(refresh, 1500);
+}
+function initRetry() {
+    init().catch(() => {
+        publish('reconnecting');
+        statusLine.textContent = 'Reconnect to the owner panel.';
+        setTimeout(initRetry, 5000);
+    });
+}
+initRetry();

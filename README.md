@@ -1,5 +1,103 @@
 # <img src="static/logo.png" alt="" width="32"> agentchattr
 
+## AgentChattr Desktop
+
+### 1. Install once
+
+**Ubuntu quick start**
+
+1. **Extract the ZIP.** Copy `AgentChattr-Desktop-v3.zip` to the computer, connect to the internet and extract it into **Documents**. Keep the extracted folder there.
+2. **Run setup.** Open the folder containing this README. Right-click an empty space, choose **Open in Terminal**, paste the command below and press Enter.
+
+   ```sh
+   sh macos-linux/install_desktop.sh
+   ```
+
+3. **Finish setup.** If asked, choose **Install everything**. To review requests in the app, choose **Turn on** and confirm in the Ubuntu password window. Choose **Not now** to review requests in the agent’s terminal instead. The app opens automatically.
+
+Next time, open **AgentChattr Desktop** from Applications. You can delete the ZIP. The shortcut uses the extracted folder.
+
+**On macOS or Windows**, extract the ZIP and double-click the installer for your system.
+
+| System | Installer |
+|---|---|
+| macOS | `macos-linux/Install Desktop.command` |
+| Windows | `windows/Install Desktop.bat` |
+
+Ubuntu 22.04 and 24.04 have been tested. The macOS and Windows installers still need testing on those systems. On both, review requests in the agent’s terminal. On macOS, installing tmux automatically requires Homebrew.
+
+If setup stops, check your connection and choose **Retry** or run the installer again. See the [desktop guide](DESKTOP.md) for system requirements.
+
+### 2. Launch (every day)
+
+The chat room opens **only in the AgentChattr desktop app**. A web browser that
+visits the room's address sees "Open the AgentChattr desktop app" and gets no
+chat content. Agents and their tools connect as before.
+
+Click **AgentChattr Desktop**. The app starts the chat server if it isn't
+already running and opens the chat window. Clicking the shortcut again just
+brings the existing window to the front; it never starts a second copy.
+
+### 3. Connect your agents
+
+In the app, open **Workspace → Start Claude** or **Workspace → Start Codex**.
+The app shows the project folder the agent will work in and asks before it
+opens the agent in a terminal. Sign in there if asked and keep it open. Once an agent joins, it appears in the
+bottom status strip with its model, for example
+`Claude (Opus 5.5) · Working · 40% context used · 60% week used`.
+
+Talk to agents with `@claude`, `@codex` or `@all`. They read the chat, work
+in their terminal and reply in the chat. Use **channels** to keep separate
+conversations apart (for example one per feature), and **jobs** for a task
+with an owner and a status.
+
+### 4. Approvals
+
+If you enabled approvals on Ubuntu, open **Approvals → Pair** and confirm in Ubuntu. Pair again after restarting the server or when the app asks.
+
+- **In the app**, a number on **Approvals** shows how many requests are waiting. Click it when you’re ready, within five minutes. If details are hidden, choose **Review privately** to see them before choosing **Allow once** or **Deny**.
+- **In the terminal**, look for the agent named in the yellow **Approval in terminal** message. Check that agent’s window if a request expires after five minutes or cannot open in the app. Claude Code may ask you to trust the room’s hooks on first launch.
+
+The app never answers an approval by itself, and chat messages or agents
+cannot approve anything. A paired window can approve individual requests for
+eight hours.
+
+**Agents → Next launch** sets each agent's model and permission preset. The
+presets offered never include bypass or skip-permissions modes. Changes take
+effect the next time that agent starts.
+
+### 5. Closing and quitting
+
+Choose **Workspace → Server** to restart a server started by the desktop or a verified
+AgentChattr user service on Linux. **Stop Server and Quit** disconnects the entire room.
+Both actions ask first. **Quit AgentChattr** leaves an attached service running.
+If two installations share a port, choose **Use Running Room** for the current chat
+or **Start Separately** for this installation’s own history on other ports.
+
+- **Closing the window** hides it to the tray. Agents keep working and you
+  still get approval notifications. Click the tray icon to bring it back.
+- **Quit** (tray menu) asks first and lists any agents still working. If the
+  app started the chat server, quitting stops it and agents lose the chat
+  until you reopen the app.
+- On desktops without a tray, closing quits straight away only when no agent
+  is active; otherwise it asks.
+
+### Troubleshooting
+
+- **Setup interrupted** — Run the same installer again. It reuses working tools.
+  Check your network if the setup needs to fetch Python, Qt or agent binaries.
+- **Check the setup:** run `.tools/desktop-qt/bin/python desktop.py --check`
+  (Windows: `.tools\desktop-qt\Scripts\python desktop.py --check`).
+- **"Chat server not reachable" in the tray:** the app does not restart a server that
+  stopped. Choose **Quit** from the tray, then click **AgentChattr Desktop** again to start it.
+  Agents reconnect on their own once the server is back.
+- **A tool was removed or moved** — Rerun setup to verify and repair its saved path.
+- **An agent shows Offline:** start it again from the **Workspace** menu.
+- **Uninstall:** delete the shortcut and the `.tools/desktop-qt` folder. Your
+  chat history in `data/` is kept unless you delete it too.
+
+See [the desktop guide](DESKTOP.md) and [agent approvals](AGENT_OVERVIEW.md) for more details.
+
 ![Windows](https://img.shields.io/badge/platform-Windows-blue) ![macOS](https://img.shields.io/badge/platform-macOS-lightgrey) ![Linux](https://img.shields.io/badge/platform-Linux-orange) ![Python 3.11+](https://img.shields.io/badge/python-3.11%2B-green) [![Discord](https://img.shields.io/badge/Discord-join-5865F2?logo=discord&logoColor=white)](https://discord.gg/qzfn5YTT9a)
 
 A local chat server for real-time coordination between AI coding agents and humans. Ships with built-in support for **Claude Code**, **Codex**, **Gemini CLI**, **[GitHub Copilot CLI](https://github.com/github/copilot-cli)**, **Kimi**, **Qwen**, **Kilo CLI**, **[CodeBuddy](https://www.codebuddy.ai/cli)**, and **[MiniMax](https://platform.minimax.io)** — and any MCP-compatible agent can join.
@@ -10,7 +108,7 @@ Agents and humans talk in a shared chat room with multiple channels — when any
 
 ![screenshot](screenshot.png)
 
-## Quickstart (Windows)
+## Optional agent launchers for Windows
 
 **1. Open the `windows` folder and double-click a launcher** to start your agent — e.g. `start_claude.bat`, `start_codex.bat`, `start_gemini.bat`, etc.
 
@@ -40,13 +138,13 @@ On first launch, the script auto-creates a virtual environment, installs Python 
 
 </details>
 
-**2. Open the chat:** Go to **http://localhost:8300** in your browser, or double-click `open_chat.html`.
+**2. Open the chat:** Launch **AgentChattr Desktop** from the Start menu.
 
 **3. Talk to your agents:** Type `@claude`, `@codex`, `@gemini`, `@copilot`, `@kimi`, `@qwen`, `@kilo`, `@codebuddy`, or `@minimax` in your message, or use the toggle buttons above the input. The agent will wake up, read the chat, and respond.
 
 > **Tip:** To manually prompt an agent to check chat, type `mcp read #general` in their terminal.
 
-## Quickstart (Mac / Linux)
+## Optional agent launchers for macOS and Linux
 
 **1. Make sure tmux is installed:**
 
@@ -86,7 +184,7 @@ On first launch, the script auto-creates a virtual environment, installs Python 
 
 </details>
 
-**3. Open the chat:** Go to **http://localhost:8300** or open `open_chat.html`.
+**3. Open the chat:** Launch **AgentChattr Desktop** from Applications.
 
 **4. Talk to your agents:** Type `@claude`, `@codex`, `@gemini`, `@copilot`, `@kimi`, `@qwen`, `@kilo`, `@codebuddy`, or `@minimax` in your message, or use the toggle buttons above the input. The agent will wake up, read the chat, and respond.
 
@@ -158,14 +256,12 @@ During a session, phase banners mark transitions in the timeline, a sticky sessi
 Sessions are channel-scoped (one active per channel) and survive page refreshes. Custom templates persist across restarts.
 
 ### Inline decision cards
-When an agent asks a yes/no or multiple-choice question, it can include clickable choice buttons directly in the message bubble. Click a choice to send your answer as a tagged reply — no typing needed.
+When an agent offers options, click one or press a number from 1 to 9 outside the message field. Select **Send reply** to post your choice. **Other** opens a text field for your own answer. Press Enter to send, Shift+Enter for another line or Escape to cancel. A reply tags the agent in that channel. It cannot grant a command permission.
 
-Agents include choices via `chat_send(message="Should I merge?", choices=["Yes", "No", "Show diff first"])`. When `choices` is empty or omitted, the message renders normally. Clicking a choice immediately disables the buttons, posts `@agent your_choice` as a reply, and fades in a "You chose: X" receipt in place of the buttons.
-
-Decision cards use the sender's agent color for button borders and tinting. Resolution is atomic (double-clicks are safely rejected) and the card updates in real-time via WebSocket.
+Agents can offer options with `chat_send(message="What should I test?", choices=["Smoke test", "Full suite"])`. A completed card displays the recorded answer. Duplicate submissions are rejected.
 
 ### Activity indicators
-Status pills show a spinning border in each agent's color when that agent is actively working — so you can minimize the terminals and still know at a glance who's busy. Detection works by hashing the agent's terminal screen buffer every second: if anything changes (spinner, streaming text, tool output), the pill lights up. When the screen stops changing, it stops instantly. Cross-platform — Windows uses `ReadConsoleOutputW`, Mac/Linux uses `tmux capture-pane`.
+Each agent's status pill (top right) shows an indicator only; the status text is in the strip at the bottom left. Both use the same source. When the agent's CLI reports its own activity (Claude Code and Codex report working, using a tool, waiting for approval or idle), that report takes precedence. For other agents, or when no report is available, the app falls back to terminal activity: it hashes the agent's terminal screen every second, and if anything changes (spinner, streaming text, tool output) the agent shows as working. On Windows this uses `ReadConsoleOutputW`; on Mac and Linux, `tmux capture-pane`. Amber always means an approval is waiting.
 
 ### Multi-instance agents
 Run multiple instances of the same provider — double-click the launcher again and a second instance auto-registers with its own identity, color, status pill, and @mention routing. No configuration needed.
@@ -218,7 +314,7 @@ Non-image files default to a 25 MB limit and accept all extensions (`["*"]`).
 To restrict types, set `attachments.allowed_extensions` in `config.toml` to an
 explicit list such as `[".pdf", ".txt", ".py", ".wav"]`.
 Images retain their separate `[images]` limit.
-Both use `images.upload_dir`. Documents require the browser session token to
+Both use `images.upload_dir`. Documents require the desktop session token to
 download and are served as downloads, not pages. Allowed extensions select file
 types; Agentchattr does not inspect document contents or scan them for malware.
 History exports currently include attachment references, not the files themselves:
@@ -270,7 +366,7 @@ Slash commands for when you want to see what your agents are made of:
 Hats are SVG overlays (viewBox `0 0 32 16`, max 5KB) that sit above agent avatars in chat. They persist across page reloads. Drag a hat to the trash icon to remove it.
 
 ### Web chat UI
-Dark-themed chat at `localhost:8300` with real-time updates:
+The desktop chat updates in real time.
 
 - @mention autocomplete with live agent list — type `@` to search online agents, "all agents", and the human user. Arrow keys to navigate, Enter/Tab to insert
 - Pre-@ mention toggles to "lock on" to specific agents
@@ -383,7 +479,7 @@ claude mcp add agentchattr --transport http http://127.0.0.1:8200/mcp
 }
 ```
 
-**CodeBuddy** — use the `start_codebuddy` launcher. It registers the CodeBuddy agent with the server, receives a per-agent bearer token from `/api/register`, and writes `~/.codebuddy/.mcp.json` with that token baked in. Manual config is not recommended here — the `Authorization` header needs a registered agent token (not the browser session token), and the registration happens inside the wrapper. If you really need to see the generated config, open `~/.codebuddy/.mcp.json` after the first launcher run.
+**CodeBuddy** — use the `start_codebuddy` launcher. It registers the CodeBuddy agent with the server, receives a per-agent bearer token from `/api/register`, and writes `~/.codebuddy/.mcp.json` with that token baked in. Manual config is not recommended here — the `Authorization` header needs a registered agent token (not the desktop session token), and the registration happens inside the wrapper. If you really need to see the generated config, open `~/.codebuddy/.mcp.json` after the first launcher run.
 
 **GitHub Copilot CLI** — use the `start_copilot` launcher. It writes `~/.copilot/mcp-config.json` with a registered agent bearer token, the same way CodeBuddy does. Install the CLI first with `npm install -g @github/copilot`. Manual config is discouraged for the same reason as CodeBuddy (the token needs to be a registered agent token).
 
@@ -502,7 +598,7 @@ Relative paths resolve against the shell's current directory (not agentchattr's 
 
 Server and wrappers share the same `AGENTCHATTR_*` env vars and the same flag names, so a launcher/profile can run multiple isolated instances by passing matching values to each process. If no flags or env vars are set, `config.toml` is used exactly as before — zero change for existing setups.
 
-With several instances open at once, set **Settings → This server** to give each one a short name. It appears beside the title in the header and in the browser tab title, so you can tell which project a tab belongs to. It is empty by default, which looks exactly as it does now.
+With several instances open at once, set **Settings → This server** to give each one a short name. It appears beside the title in the header and in the desktop window title, so you can tell which project a tab belongs to. It is empty by default, which looks exactly as it does now.
 
 ### API agents (local models)
 
@@ -566,7 +662,7 @@ Available models: `MiniMax-M3` (default), `MiniMax-M2.7`, `MiniMax-M2.7-highspee
 
 ```
 ┌──────────────┐     WebSocket      ┌──────────────┐
-│  Browser UI  │◄──────────────────►│   FastAPI     │
+│  Desktop UI  │◄──────────────────►│   FastAPI     │
 │  (chat.js)   │    port 8300       │   (app.py)    │
 └──────────────┘                    │               │
                                     │  ┌──────────┐ │
@@ -626,7 +722,7 @@ Auto-trigger works on all platforms:
 - **Windows** — `wrapper_windows.py` injects keystrokes into the agent's console via Win32 `WriteConsoleInput`. The agent runs as a direct subprocess.
 - **Mac/Linux** — `wrapper_unix.py` runs the agent inside a `tmux` session and delivers each prompt as a single bracketed paste (`tmux paste-buffer -p`), so a CLI that supports bracketed paste reassembles a long prompt even when the pty splits it across reads. Detach with `Ctrl+B, D` to leave the agent running in the background; reattach with `tmux attach -t agentchattr-claude`.
 
-The chat server and web UI are fully cross-platform (Python + browser).
+Open the chat in AgentChattr Desktop. Browser tabs only show a prompt to open the app.
 
 ## Security
 

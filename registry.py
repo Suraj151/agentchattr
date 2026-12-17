@@ -221,7 +221,7 @@ class RuntimeRegistry:
                     slot1.label = f"{base_cfg.get('label', base.capitalize())} 1"
                     # Color stays the same (slot 1 = base color)
                     self._instances[new_s1_name] = slot1
-                    self._renames[base] = new_s1_name
+                    self._set_rename(base, new_s1_name)
                     renamed_slot1 = {"old": base, "new": new_s1_name}
 
             name = base if slot == 1 else f"{base}-{slot}"
@@ -295,7 +295,7 @@ class RuntimeRegistry:
                     remaining.label = base_cfg.get("label", base.capitalize())
                     remaining.color = _derive_color(base_cfg.get("color", "#888"), 1)
                     self._instances[base] = remaining
-                    self._renames[old_name] = base
+                    self._set_rename(old_name, base)
                     renamed_back = {"old": old_name, "new": base}
 
             # A rename-back may have moved a live instance onto a (base, slot) that the
@@ -398,7 +398,7 @@ class RuntimeRegistry:
                             inst.label = target_name
                         self._instances[target_name] = inst
                         # Track rename so wrapper can discover it via heartbeat
-                        self._renames[old_name] = target_name
+                        self._set_rename(old_name, target_name)
                         result = _inst_dict(inst)
 
             # If we activated/renamed a live instance into a (base, slot), drop any
@@ -482,7 +482,7 @@ class RuntimeRegistry:
                     inst.color = _derive_color(base_cfg.get("color", "#888"), t_slot)
 
                 self._instances[new_name] = inst
-                self._renames[old_name] = new_name
+                self._set_rename(old_name, new_name)
                 result = _inst_dict(inst)
 
             # Renaming moved a live instance onto new_name/(base, slot); drop any
@@ -614,6 +614,13 @@ class RuntimeRegistry:
                     return members
             return [name]
 
+    def _set_rename(self, old: str, new: str) -> None:
+        """Record old -> new. The new name is live now, so it must not itself
+        redirect anywhere (that left claude <-> claude-1 cycles)."""
+        self._renames.pop(new, None)
+        if old != new:
+            self._renames[old] = new
+
     def resolve_name(self, name: str) -> str:
         """Follow rename chain to find current canonical name."""
         with self._lock:
@@ -623,6 +630,8 @@ class RuntimeRegistry:
             while current in self._renames and current not in seen:
                 seen.add(current)
                 current = self._renames[current]
+                if current in self._instances:
+                    break
             return current
 
     def is_registered(self, name: str) -> bool:
@@ -660,6 +669,7 @@ class RuntimeRegistry:
                     changed = True
                     continue
                 inst.state = "active"
+                inst.registered_at = time.time()
                 self._instances[name] = inst
                 del self._reclaimable[name]
                 self._reserved.pop(name, None)

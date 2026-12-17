@@ -1,0 +1,455 @@
+"""Desktop window, tray and notifications for AgentChattr (pywebview + Qt).
+
+desktop.py (the launcher) owns the server lifecycle and calls:
+
+    ui = desktop_ui.build(webview.create_window, server_url, data_dir)
+    webview.start(ui.start)        # ui.start runs in pywebview's worker thread
+    ...                            # a second launch calls ui.show()
+    ui.stop()                      # on exit
+
+This module owns: the window, close-to-tray, the quit confirmation, the tray icon
+(pending count and agent states) and desktop notifications.
+
+Security model
+- Read only. Nothing here approves, denies or changes anything. Decisions stay in
+  the paired owner panel (the polkit Pair flow), because an agent can launch this
+  program too, so running in-process is not a trust boundary.
+- The JavaScript API answers only while the window shows the server's own origin.
+  It exposes agent names, states, model ids and counts. It never returns command
+  text, paths, tokens or approval details, and it cannot start programs.
+- The session token is read from the local server page and used only for
+  /api/overview on 127.0.0.1. It is never written to disk or logged.
+"""
+from __future__ import annotations
+
+import json
+import re
+import threading
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+from dataclasses import dataclass, field
+from pathlib import Path
+
+POLL_SECONDS = 3.0
+TITLE = "AgentChattr"
+_TOKEN = re.compile(r'__SESSION_TOKEN__\s*=\s*"([0-9a-f]{16,128})"')
+_NAME = re.compile(r"[A-Za-z0-9_.-]{1,64}")
+_STATES = {"working", "active", "tool", "busy", "idle", "approval", "offline", "unknown", "thinking", "waiting"}
+
+
+def desktop_headers(port):
+    """Only for the local chat root. Re-read after server restarts."""
+    if not isinstance(port, int) or not 0 < port < 65536:
+        return {}
+    path = Path.home() / ".local/state/agentchattr" / f"desktop-{port}.key"
+    try:
+        if path.is_symlink() or not path.is_file():
+            return {}
+        value = path.read_bytes().strip()
+    except OSError:
+        return {}
+    if not re.fullmatch(b"[a-f0-9]{64}", value):
+        return {}
+    return {"X-AgentChattr-Desktop": value.decode("ascii")}
+
+
+def origin(url: str) -> tuple[str, str, int | None]:
+    p = urllib.parse.urlsplit(url or "")
+    return (p.scheme, (p.hostname or "").lower(), p.port)
+
+
+def is_local_http(url: str) -> bool:
+    scheme, host, _ = origin(url)
+    return scheme == "http" and host in ("127.0.0.1", "localhost", "::1")
+
+
+@dataclass
+class Agent:
+    name: str
+    label: str
+    state: str
+    model: str = ""
+
+    def line(self) -> str:
+        model = f" ({self.model})" if self.model else ""
+        return f"{self.label}{model}: {self.state}"
+
+
+@dataclass
+class Snapshot:
+    agents: list[Agent] = field(default_factory=list)
+    ok: bool = False
+
+    @property
+    def waiting(self) -> list[Agent]:
+        return [a for a in self.agents if a.state == "approval"]
+
+    @property
+    def active(self) -> list[Agent]:
+        return [a for a in self.agents if a.state not in ("offline", "idle", "unknown")]
+
+
+def parse_overview(payload) -> Snapshot:
+    """Keep only names, labels, states and model ids. Everything else is dropped."""
+    rows = payload.get("agents") if isinstance(payload, dict) else payload
+    agents = []
+    for row in rows if isinstance(rows, list) else []:
+        if not isinstance(row, dict):
+            continue
+        name = str(row.get("name", ""))
+        if not _NAME.fullmatch(name):
+            continue
+        label = str(row.get("label") or name)[:64]
+        state = str(row.get("state") or "unknown")
+        state = state if state in _STATES else "unknown"
+        model = str(row.get("model") or "")
+        model = model if re.fullmatch(r"[A-Za-z0-9._:\-\[\]]{1,80}", model) else ""
+        agents.append(Agent(name, label, state, model))
+    return Snapshot(agents, ok=True)
+
+
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    """A redirect could forward the session token elsewhere: never follow one."""
+
+    def redirect_request(self, *args, **kwargs):
+        return None
+
+
+_SAFE_OPENER = urllib.request.build_opener(urllib.request.ProxyHandler({}), _NoRedirect())
+
+
+class OverviewClient:
+    """Reads /api/overview from the local server with the page's session token.
+    No proxies (environment proxy settings are ignored) and no redirects."""
+
+    def __init__(self, server_url: str, opener=None):
+        if not is_local_http(server_url):
+            raise ValueError("Desktop UI only connects to a local http server")
+        s, h, p = origin(server_url)
+        self.base = f"{s}://{'[' + h + ']' if ':' in h else h}:{p}" if p else f"{s}://{h}"
+        self._open = opener or _SAFE_OPENER.open
+        self._token: str | None = None
+
+    def _get(self, path: str, headers=None) -> bytes:
+        if path == "/" and self.base.startswith("http://127.0.0.1:"):
+            headers = desktop_headers(origin(self.base)[2])
+        req = urllib.request.Request(self.base + path, headers=headers or {})
+        with self._open(req, timeout=3) as resp:
+            return resp.read(4 * 1024 * 1024)
+
+    def _refresh_token(self) -> None:
+        m = _TOKEN.search(self._get("/").decode("utf-8", "replace"))
+        self._token = m[1] if m else None
+
+    def snapshot(self) -> Snapshot:
+        for attempt in (0, 1):
+            try:
+                if not self._token:
+                    self._refresh_token()
+                if not self._token:
+                    return Snapshot()
+                body = self._get("/api/overview", {"X-Session-Token": self._token})
+                return parse_overview(json.loads(body))
+            except urllib.error.HTTPError as e:
+                if e.code == 403 and attempt == 0:  # server restarted: new token
+                    self._token = None
+                    continue
+                return Snapshot()
+            except (OSError, ValueError):
+                return Snapshot()
+        return Snapshot()
+
+
+class Notifier:
+    """Decides which changes deserve a notification. Pure logic, easy to test."""
+
+    def __init__(self):
+        self.enabled = True
+        self._seen: set[str] = set()
+
+    def changes(self, snap: Snapshot) -> list[str]:
+        if not snap.ok:
+            return []
+        now = {a.name for a in snap.waiting}
+        fresh = now - self._seen
+        self._seen = now
+        if not self.enabled:
+            return []
+        by = {a.name: a for a in snap.agents}
+        return [f"{by[n].label} is waiting for your approval in its terminal." for n in sorted(fresh)]
+
+
+def tooltip(snap: Snapshot) -> str:
+    if not snap.ok:
+        return f"{TITLE}: server not reachable"
+    lines = [TITLE + (f" ({len(snap.waiting)} waiting)" if snap.waiting else "")]
+    lines += [a.line() for a in snap.agents]
+    return "\n".join(lines)
+
+
+def window_title(snap: Snapshot) -> str:
+    n = len(snap.waiting) if snap.ok else 0
+    return f"{TITLE} ({n} waiting)" if n else TITLE
+
+
+def quit_message(snap: Snapshot, owns_server: bool = False) -> str:
+    active = snap.active if snap.ok else []
+    parts = ["Quit AgentChattr?"]
+    if active:
+        parts.append("Still active: " + ", ".join(a.line() for a in active) + ".")
+    if owns_server:
+        parts.append("The chat server will stop, so agents lose the chat until you reopen the app.")
+    elif active:
+        parts.append("Agents and the chat server keep running.")
+    return " ".join(parts)
+
+
+class DesktopApi:
+    """Exposed to the page as window.pywebview.api. Read only, origin checked."""
+
+    def __init__(self, ui: "DesktopUi"):
+        self._ui = ui
+
+    def _trusted(self) -> bool:
+        win = self._ui.window
+        try:
+            current = win.get_current_url() if win else None
+        except Exception:
+            return False
+        return bool(current) and origin(current) == origin(self._ui.server_url)
+
+    def status(self):
+        if not self._trusted():
+            return None
+        snap = self._ui.snapshot
+        return {"ok": snap.ok, "waiting": len(snap.waiting),
+                "agents": [{"name": a.name, "label": a.label, "state": a.state, "model": a.model}
+                           for a in snap.agents]}
+
+    def notifications(self, on=None):
+        if not self._trusted():
+            return None
+        if isinstance(on, bool):
+            self._ui.notifier.enabled = on
+        return self._ui.notifier.enabled
+
+
+class _Tray:
+    """Qt system tray. All Qt calls are marshalled onto the Qt main thread."""
+
+    def __init__(self, ui: "DesktopUi", icon_path: Path):
+        from qtpy import QtCore, QtGui, QtWidgets
+        self.QtWidgets = QtWidgets
+        app = QtWidgets.QApplication.instance()
+        if app is None:
+            raise RuntimeError("Qt application is not running")
+
+        class Bridge(QtCore.QObject):
+            call = QtCore.Signal(object)
+
+            @QtCore.Slot(object)
+            def run(self, fn):
+                fn()
+
+        self._bridge = Bridge()
+        self._bridge.moveToThread(app.thread())
+        # Receiver lives on the GUI thread, so emits from other threads are queued.
+        self._bridge.call.connect(self._bridge.run)
+        self.available = QtWidgets.QSystemTrayIcon.isSystemTrayAvailable()
+        self._ui = ui
+        self._icon_path = icon_path
+        self._tray = None
+        self._run(self._create)
+
+    def _run(self, fn):
+        self._bridge.call.emit(fn)
+
+    def _create(self):
+        from qtpy import QtGui, QtWidgets
+        if not self.available:
+            return
+        self._tray = QtWidgets.QSystemTrayIcon(QtGui.QIcon(str(self._icon_path)))
+        menu = QtWidgets.QMenu()
+        menu.addAction("Show AgentChattr", self._ui.show)
+        self._agents_sep = menu.addSeparator()
+        self._agent_actions = []
+        menu.addSeparator()
+        self._notify = menu.addAction("Notifications")
+        self._notify.setCheckable(True)
+        self._notify.setChecked(self._ui.notifier.enabled)
+        self._notify.toggled.connect(lambda on: setattr(self._ui.notifier, "enabled", on))
+        menu.addAction("Quit AgentChattr…", self._ui.confirm_quit)
+        self._menu = menu
+        self._tray.setContextMenu(menu)
+        self._tray.activated.connect(self._activated)
+        self._tray.messageClicked.connect(self._ui.show)
+        self._tray.setToolTip(TITLE)
+        self._tray.show()
+
+    def _activated(self, reason):
+        if reason in (self.QtWidgets.QSystemTrayIcon.Trigger, self.QtWidgets.QSystemTrayIcon.DoubleClick):
+            self._ui.show()
+
+    def update(self, snap: Snapshot, messages: list[str]):
+        def apply():
+            if not self._tray:
+                return
+            self._tray.setToolTip(tooltip(snap))
+            lines = [a.line() for a in snap.agents] if snap.ok else []
+            # Reuse existing actions; add or delete only the difference.
+            while len(self._agent_actions) < len(lines):
+                act = self.QtWidgets.QAction(self._menu) if hasattr(self.QtWidgets, "QAction") else None
+                if act is None:
+                    from qtpy import QtGui
+                    act = QtGui.QAction(self._menu)
+                act.setEnabled(False)
+                self._menu.insertAction(self._agents_sep, act)
+                self._agent_actions.append(act)
+            while len(self._agent_actions) > len(lines):
+                act = self._agent_actions.pop()
+                self._menu.removeAction(act)
+                act.deleteLater()
+            for act, text in zip(self._agent_actions, lines):
+                act.setText(text)
+            for text in messages:
+                self._tray.showMessage(TITLE, text, self.QtWidgets.QSystemTrayIcon.Information, 8000)
+        self._run(apply)
+
+    def hide(self):
+        self._run(lambda: self._tray and self._tray.hide())
+
+
+class DesktopUi:
+    def __init__(self, window_factory, server_url: str, data_dir: Path, *, client=None,
+                 icon_path: Path | None = None, tray_factory=None):
+        if not is_local_http(server_url):
+            raise ValueError("server_url must be a local http URL")
+        self.server_url = server_url
+        self.data_dir = Path(data_dir)
+        self.client = client or OverviewClient(server_url)
+        self.notifier = Notifier()
+        self.snapshot = Snapshot()
+        self._last_title = None
+        self._tray_snapshot = None
+        self.quitting = False
+        self.owns_server = False  # desktop.py sets True when it started the server
+        self.tray = None
+        self._tray_factory = tray_factory or _Tray
+        self._icon = icon_path or Path(__file__).parent / "static" / "logo.png"
+        self._stop = threading.Event()
+        self._asking = threading.Event()
+        self._thread: threading.Thread | None = None
+        self.api = DesktopApi(self)
+        self.window = window_factory(TITLE, server_url, js_api=self.api,
+                                     width=1280, height=860, min_size=(720, 520))
+        self.window.events.closing += self._on_closing
+
+    # -- lifecycle (called by desktop.py) --------------------------------------
+    def start(self):
+        """Runs in pywebview's worker thread once the GUI loop is up."""
+        try:
+            self.tray = self._tray_factory(self, self._icon)
+        except Exception:
+            self.tray = None  # No tray: closing the window then quits normally.
+        self._thread = threading.Thread(target=self._poll, name="desktop-poll", daemon=True)
+        self._thread.start()
+
+    def show(self):
+        try:
+            self.window.show()
+            self.window.restore()
+        except Exception:
+            pass
+
+    def stop(self):
+        self._stop.set()
+        if self.tray:
+            try:
+                self.tray.hide()
+            except Exception:
+                pass
+
+    def tray_available(self) -> bool:
+        return bool(self.tray and getattr(self.tray, "available", False))
+
+    # -- window behaviour ------------------------------------------------------
+    def _on_closing(self):
+        """Close hides to the tray. Only Quit (or no tray) really closes."""
+        # No dialog here: this handler runs on the GUI thread, where a blocking
+        # confirmation dialog could deadlock. Without a tray, closing quits at
+        # once only when nothing is active; otherwise ask asynchronously.
+        if getattr(self, "server_busy", False):
+            return False
+        if self.quitting:
+            self.stop()
+            return True
+        if not self.tray_available():
+            snap = self.snapshot
+            if snap.ok and not snap.active and not self.owns_server:
+                self.quitting = True
+                self.stop()
+                return True
+            self.confirm_quit()
+            return False
+        self.window.hide()
+        return False
+
+    def _confirm(self) -> bool:
+        try:
+            return bool(self.window.create_confirmation_dialog(TITLE, quit_message(self.snapshot, self.owns_server)))
+        except Exception:
+            return False  # Never quit on a dialog failure.
+
+    def quit(self):
+        """Close the app now, without asking (used after a confirmed Quit and by
+        programmatic shutdown). Never routes through the close-to-tray logic."""
+        self.quitting = True
+        self.stop()
+        try:
+            self.window.destroy()
+        except Exception:
+            pass
+
+    def confirm_quit(self):
+        if getattr(self, "server_busy", False) or self._asking.is_set():   # one dialog at a time
+            return
+        self._asking.set()
+
+        def ask():
+            try:
+                self.show()
+                if self._confirm():
+                    self.quit()
+            finally:
+                self._asking.clear()
+        threading.Thread(target=ask, name="desktop-quit", daemon=True).start()
+
+    # -- polling -----------------------------------------------------------------
+    def tick(self) -> Snapshot:
+        snap = self.client.snapshot()
+        self.snapshot = snap
+        messages = self.notifier.changes(snap)
+        # Keep polling for every transition, but only queue changed work on Qt.
+        title = window_title(snap)
+        if title != self._last_title:
+            try:
+                self.window.set_title(title)
+            except Exception:
+                pass  # Retry on the next tick if the window was still starting.
+            else:
+                self._last_title = title
+        if self.tray and self.tray.available and (messages or snap != self._tray_snapshot):
+            self.tray.update(snap, messages)
+            self._tray_snapshot = snap
+        return snap
+
+    def _poll(self):
+        while not self._stop.is_set():
+            self.tick()
+            self._stop.wait(POLL_SECONDS)
+
+
+def build(window_factory, server_url: str, data_dir) -> DesktopUi:
+    return DesktopUi(window_factory, server_url, Path(data_dir))

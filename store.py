@@ -4,6 +4,7 @@ import json
 import os
 import time
 import threading
+import tempfile
 import uuid
 from pathlib import Path
 
@@ -96,6 +97,52 @@ class MessageStore:
                     pass
 
         return msg
+
+    def resolve_decision(self, msg_id, username, chosen, *, custom=False):
+        """Persist an answer and its linked chat reply together before notifying observers."""
+        with self._lock:
+            msg = next((m for m in self._messages if m["id"] == msg_id), None)
+            if not msg:
+                return None, "message not found"
+            if msg.get("type") != "decision":
+                return None, "not a decision message"
+            meta = msg.get("metadata") or {}
+            if meta.get("resolved"):
+                return msg, "already resolved"
+            if not custom and chosen not in meta.get("choices", []):
+                return None, "invalid choice"
+            sender = msg.get("sender")
+            reply = {
+                "id": self._next_id, "uid": str(uuid.uuid4()), "sender": username,
+                "text": f"@{sender} {chosen}" if sender else chosen,
+                "type": "chat", "timestamp": time.time(), "time": time.strftime("%H:%M:%S"),
+                "attachments": [], "channel": msg.get("channel", "general"), "reply_to": msg_id,
+            }
+            updated = dict(msg, metadata=dict(meta, resolved=True, chosen=chosen, custom=custom))
+            # A partial write must leave both the original log and in-memory card intact.
+            idx = self._messages.index(msg)
+            with tempfile.NamedTemporaryFile("w", encoding="utf-8", dir=self._path.parent,
+                                             delete=False) as tmp:
+                try:
+                    for row in self._messages:
+                        tmp.write(json.dumps(updated if row is msg else row, ensure_ascii=False) + "\n")
+                    tmp.write(json.dumps(reply, ensure_ascii=False) + "\n")
+                    tmp.flush()
+                    os.fsync(tmp.fileno())
+                    tmp.close()
+                    os.replace(tmp.name, self._path)
+                finally:
+                    tmp.close()
+                    Path(tmp.name).unlink(missing_ok=True)
+            self._messages[idx] = updated
+            self._messages.append(reply)
+            self._next_id += 1
+        for cb in self._callbacks:
+            try:
+                cb(reply)
+            except Exception:
+                pass
+        return updated, None
 
     def flush_bulk(self):
         """Write all in-memory messages to disk. Call after bulk add operations."""

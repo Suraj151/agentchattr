@@ -6,6 +6,7 @@ Output: agentchattr-{version}.zip in the repo root.
 """
 
 import shutil
+import subprocess
 import tempfile
 from pathlib import Path
 
@@ -15,7 +16,12 @@ OUT_NAME = f"agentchattr-{VERSION}"
 
 # Files and dirs to include (relative to repo root)
 INCLUDE_FILES = [
-    "app.py",
+    "app.py", "archive.py", "desktop_gate.py",
+    "desktop.py", "desktop_rooms.py", "desktop_review.py", "desktop_ui.py", "desktop_actions.py", "desktop_agents.py", "desktop_deps.py", "desktop_first_run.py", "install_desktop.py", "requirements-desktop.txt", "DESKTOP.md",
+    "approvals.py", "overview.py", "overview_preview.py", "launch_settings.py",
+    "claude_launch.py", "claude_overview.py", "claude_permission_hook.py",
+    "claude_telemetry_hook.py", "codex_overview.py", "desktop_setup.py",
+    "owner_setup.py", "owner_panel.py", "org.agentchattr.pair.policy", "AGENT_OVERVIEW.md",
     "agents.py",
     "config_loader.py",
     "jobs.py",
@@ -54,19 +60,23 @@ INCLUDE_DIRS = [
 
 
 def build():
+    if not (ROOT / ".git").exists():
+        raise RuntimeError("Build from a Git checkout to include the tracked config template.")
     with tempfile.TemporaryDirectory() as tmp:
         dest = Path(tmp) / OUT_NAME
         dest.mkdir()
 
         for f in INCLUDE_FILES:
             src = ROOT / f
-            if src.exists():
+            if f == "config.toml":
+                template = subprocess.check_output(["git", "show", "HEAD:config.toml"], cwd=ROOT)
+                (dest / f).write_bytes(template)
+            else:
                 shutil.copy2(src, dest / f)
 
         for d in INCLUDE_DIRS:
             src = ROOT / d
-            if src.exists():
-                shutil.copytree(src, dest / d)
+            shutil.copytree(src, dest / d, ignore=shutil.ignore_patterns("__pycache__", "*.pyc", ".DS_Store"))
 
         out_path = ROOT / OUT_NAME
         shutil.make_archive(str(out_path), "zip", tmp, OUT_NAME)

@@ -21,3 +21,5 @@ docs/
 goals.py
 pr-reviews/
 agentchattr-*.zip
+
+/.tools/

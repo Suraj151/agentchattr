@@ -18,12 +18,30 @@ directory (where the user invoked the command from), not agentchattr's
 install directory.
 """
 
+import json
 import os
 import sys
 import tomllib
 from pathlib import Path
 
 ROOT = Path(__file__).parent
+
+
+def desktop_tools():
+    """Share installer-verified paths with the GUI, server and terminal wrapper."""
+    try:
+        entries = json.loads((ROOT / ".tools/desktop-paths.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    if not isinstance(entries, dict):
+        return {}
+    paths = {name: path for name, path in entries.items()
+             if name in ("tmux", "claude", "codex") and isinstance(path, str)
+             and Path(path).is_absolute() and Path(path).is_file() and os.access(path, os.X_OK)}
+    dirs = [str(Path(path).parent) for path in paths.values()]
+    if dirs:
+        os.environ["PATH"] = os.pathsep.join(dict.fromkeys(dirs + os.get_exec_path()))
+    return paths
 
 
 # Mapping: env var name → (config section, key, is_int)
@@ -131,6 +149,22 @@ def load_config(root: Path | None = None) -> dict:
                 config_agents[name] = agent_cfg
             else:
                 print(f"  Warning: Ignoring local agent '{name}' (already defined in config.toml)")
+
+    marker = root / "data/desktop-pairing.json"
+    fresh = root / "data/desktop-install.json"
+    dedicated = (not marker.is_file() and fresh.is_file() and not fresh.is_symlink()
+                 and json.loads(fresh.read_text()).get("dedicated_room") is True)
+    if dedicated:
+        # Fresh desktop install: agents left on the template default ".." use the dedicated room.
+        for provider in ("claude", "codex"):
+            agent = config.get("agents", {}).get(provider)
+            if agent and Path(agent.get("command", "")).stem == provider and agent.get("cwd", "..") == "..":
+                agent["cwd"] = str((root / "data/desktop-room").resolve())
+    if marker.is_file() and not json.loads(marker.read_text()).get("preserve_room"):
+        for provider in ("claude", "codex"):
+            agent = config.get("agents", {}).get(provider)
+            if agent and Path(agent.get("command", "")).stem == provider:
+                agent["cwd"] = str((root / "data/desktop-room").resolve())
 
     _apply_env_overrides(config)
 

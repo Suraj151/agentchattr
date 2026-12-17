@@ -4001,6 +4001,27 @@ a.file-attachment:hover { border-color: var(--accent); }
     background: color-mix(in srgb, var(--bubble-color, var(--accent)) 25%, transparent);
     border-color: color-mix(in srgb, var(--bubble-color, var(--accent)) 60%, transparent);
 }
+.decision-key {
+    display: inline-flex; align-items: center; justify-content: center;
+    min-width: 18px; height: 18px; margin-right: 8px; padding: 0 4px;
+    border-radius: 4px; font-size: 11px; font-weight: 600;
+    background: color-mix(in srgb, var(--bubble-color, var(--accent)) 22%, transparent);
+    color: var(--text-muted);
+}
+.decision-other-btn { color: var(--text-dim); border-style: dashed; }
+.decision-other { display: flex; gap: 8px; width: 100%; align-items: flex-end; }
+.decision-other[hidden] { display: none; }
+.decision-other textarea {
+    flex: 1; resize: vertical; min-height: 38px; padding: 8px 10px;
+    border-radius: 6px; border: 1px solid var(--border-strong);
+    background: var(--bg-input); color: var(--text); font: inherit; font-size: 13px;
+}
+.decision-other textarea:focus { outline: none; border-color: var(--accent); }
+.decision-other button {
+    padding: 8px 14px; border-radius: 6px; border: none; cursor: pointer;
+    background: var(--accent); color: var(--text-on-accent); font-weight: 600;
+}
+.decision-other button:disabled, .decision-other textarea:disabled { opacity: 0.5; cursor: default; }
 .decision-resolved {
     font-size: 12px;
     color: var(--text-dim);
@@ -4556,3 +4577,14 @@ a.file-attachment:hover { border-color: var(--accent); }
     50% { box-shadow: 0 0 8px 2px var(--accent); }
 }
 .help-pulse { animation: helpPulse 1s ease 3; }
+
+/* Question cards always require a deliberate send. */
+.decision-choice { width: 100%; overflow-wrap: anywhere; }
+.decision-choice[aria-pressed="true"] { border-color: var(--user-color); background: var(--accent-hover); color: var(--text-on-accent); }
+.decision-choices :focus-visible { outline: 2px solid var(--user-color); outline-offset: 2px; }
+.decision-actions { display:flex; gap:10px; width:100%; justify-content:flex-end; align-items:center; font-size:12px; }
+.decision-send { flex:none; padding:8px 14px; background:var(--accent); color:var(--text-on-accent);
+    border:0; border-radius:8px; font:inherit; font-weight:600; cursor:pointer; }
+.decision-send:disabled { opacity:.5; cursor:default; }
+.decision-send:hover:enabled { filter:brightness(1.15); }
+.decision-resolved { overflow-wrap:anywhere; white-space:pre-wrap; }

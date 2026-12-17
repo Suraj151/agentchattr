@@ -511,7 +511,7 @@ function handleServerEvent(event) {
                 const choicesEl = existing.querySelector('.decision-choices');
                 const meta = updated.metadata || {};
                 if (choicesEl && meta.resolved) {
-                    choicesEl.innerHTML = `<div class="decision-resolved">You chose: <strong>${escapeHtml(meta.chosen || '')}</strong></div>`;
+                    showAnswer(choicesEl, meta.chosen, meta.custom);
                 }
             }
         }
@@ -888,7 +888,13 @@ function dayFloatRefresh() {
 
 function appendMessage(msg, options = {}) {
     // History replay and a live delivery can contain the same saved message.
-    if (document.getElementById(`message-${msg.id}`)) return;
+    const prior = document.getElementById(`message-${msg.id}`);
+    if (prior) {
+        const card = prior.querySelector('.decision-choices');
+        if (card && msg.type === 'decision' && msg.metadata?.resolved)
+            showAnswer(card, msg.metadata.chosen, msg.metadata.custom);
+        return;
+    }
     const container = options.container || document.getElementById('messages');
 
     // Insert date divider if needed
@@ -1025,20 +1031,10 @@ function appendMessage(msg, options = {}) {
         const senderRole = _agentRoles[msg.sender] || '';
         const roleClass = senderRole ? 'bubble-role has-role' : 'bubble-role';
         const rolePillHtml = !isSelf ? `<button class="${roleClass}" onclick="showBubbleRolePicker(this, '${escapeHtml(msg.sender)}')" title="${senderRole ? escapeHtml(senderRole) : 'Set role'}">${senderRole || 'choose a role'}</button>` : '';
-        // Inline decision choices (if present)
-        let choicesHtml = '';
-        const meta = msg.metadata || {};
-        const choicesList = meta.choices || [];
-        if (msg.type === 'decision' && choicesList.length > 0) {
-            if (meta.resolved) {
-                choicesHtml = `<div class="decision-choices"><div class="decision-resolved">You chose: <strong>${escapeHtml(meta.chosen || '')}</strong></div></div>`;
-            } else {
-                choicesHtml = '<div class="decision-choices">' + choicesList.map(c =>
-                    `<button class="decision-choice" onclick="resolveDecision(${msg.id}, '${escapeHtml(c).replace(/'/g, "\\'")}')">${escapeHtml(c)}</button>`
-                ).join('') + '</div>';
-            }
-        }
+        const choicesHtml = msg.type === 'decision' && Array.isArray(msg.metadata?.choices)
+            ? '<div class="decision-choices"></div>' : '';
         el.innerHTML = `<div class="todo-strip"></div>${isSelf ? '' : avatarHtml}<div class="chat-bubble" style="--bubble-color: ${senderColor}">${replyHtml}<div class="bubble-header"><span class="msg-sender" style="color: ${senderColor}">${escapeHtml(msg.sender)}</span>${rolePillHtml}<span class="msg-time">${msg.time || ''}</span><span class="msg-num">#${msg.id}</span></div><div class="msg-text">${textHtml}</div>${choicesHtml}${attachmentsHtml}<button class="convert-job-pill" onclick="startJobFromMessage(${msg.id}); event.stopPropagation();" title="Convert to job">convert to job</button><button class="bubble-copy" onclick="copyMessage(${msg.id}, event)" title="Copy message"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg></button></div><div class="msg-actions"><button class="reply-btn" onclick="startReply(${msg.id}, event)">reply</button><button class="todo-hint" onclick="todoCycle(${msg.id}); event.stopPropagation();">${statusLabel}</button><button class="delete-btn" onclick="deleteClick(${msg.id}, event)" title="Delete">del</button></div>`;
+        if (choicesHtml) renderQuestion(el.querySelector('.decision-choices'), msg);
         if (todoStatus) el.classList.add('msg-todo', `msg-todo-${todoStatus}`);
         if (msg.metadata?.session_output) el.classList.add('session-output');
 
@@ -1133,7 +1129,23 @@ function colorMentions(textHtml) {
 
 function scrollToBottom(instant = false) {
     const timeline = document.getElementById('timeline');
-    timeline.scrollTo({ top: timeline.scrollHeight, behavior: instant ? 'instant' : 'auto' });
+    // Long jumps go straight to the bottom; smooth-scrolling thousands of pixels is slow.
+    const far = timeline.scrollHeight - timeline.scrollTop - timeline.clientHeight > 3 * timeline.clientHeight;
+    const behavior = instant || far ? 'instant' : 'auto';
+    timeline.scrollTo({ top: timeline.scrollHeight, behavior });
+    if (behavior === 'instant') {
+        // Off-screen messages use an estimated height (content-visibility in desktop.css) until
+        // they are first shown, so the bottom can move as they render. Settle within a few frames.
+        let frames = 0;
+        const settle = () => {
+            const gap = timeline.scrollHeight - timeline.scrollTop - timeline.clientHeight;
+            if (gap > 2 && frames++ < 20) {
+                timeline.scrollTo({ top: timeline.scrollHeight, behavior: 'instant' });
+                requestAnimationFrame(settle);
+            }
+        };
+        requestAnimationFrame(settle);
+    }
     unreadCount = 0;
     updateScrollAnchor();
 }
@@ -1913,23 +1925,27 @@ const _ROLE_EMOJI = {
     'chaos gremlin': '😈', 'red team': '🛡️', 'roast': '🔥', 'hype': '🎉',
 };
 
+function renderStatusPill(pill) {
+    if (pill.classList.contains('pending')) return;
+    const mode = pill.dataset.activity || pill.dataset.presence || 'offline';
+    for (const cls of ['working', 'available', 'offline']) {
+        if (pill.classList.contains(cls) !== (mode === cls)) pill.classList.toggle(cls, mode === cls);
+    }
+    const label = pill.dataset.activityLabel ||
+        ({ working: 'Working', available: 'Ready', offline: 'Offline' })[mode];
+    const title = '@' + pill.id.slice(7) + ' · ' + (label === 'Ready' ? 'Ready to chat' : label);
+    if (pill.title !== title) pill.title = title;
+}
+
 function updateStatus(data) {
     for (const [name, info] of Object.entries(data)) {
         if (name === 'paused') continue;
         const pill = document.getElementById(`status-${name}`);
         if (!pill) continue;
 
-        pill.classList.remove('available', 'working', 'offline');
-        // Pending pills keep their pending animation (set in buildStatusPills)
-        if (!pill.classList.contains('pending')) {
-            if (info.busy && info.available) {
-                pill.classList.add('working');
-            } else if (info.available) {
-                pill.classList.add('available');
-            } else {
-                pill.classList.add('offline');
-            }
-        }
+        // Presence is the fallback for rooms without local activity reports.
+        pill.dataset.presence = !info.available ? 'offline' : info.busy ? 'working' : 'available';
+        renderStatusPill(pill);
 
         // Keep agent color in sync
         if (info.color) pill.style.setProperty('--agent-color', info.color);
@@ -4039,30 +4055,165 @@ setInterval(() => {
     if (schedulesList.length > 0) renderSchedulesBar();
 }, 10000);
 
-// --- Decision card resolve (with fade animation) ---
-async function resolveDecision(msgId, choice) {
-    // Fade out buttons immediately
-    const msgEl = document.querySelector(`.message[data-id="${msgId}"]`);
-    const buttons = msgEl ? msgEl.querySelectorAll('.decision-choice') : [];
-    buttons.forEach(btn => { btn.style.opacity = '0.4'; btn.style.pointerEvents = 'none'; });
-    try {
-        const res = await fetch(`/api/messages/${msgId}/resolve_decision`, {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json', 'X-Session-Token': SESSION_TOKEN },
-            body: JSON.stringify({ choice }),
-        });
-        if (!res.ok) {
-            const err = await res.json();
-            console.error('Failed to resolve decision:', err);
-            // Restore buttons on failure
-            buttons.forEach(btn => { btn.style.opacity = ''; btn.style.pointerEvents = ''; });
-        }
-    } catch (e) {
-        console.error('Decision resolve error:', e);
-        buttons.forEach(btn => { btn.style.opacity = ''; btn.style.pointerEvents = ''; });
+// --- Decision card: explicitly select, then send a chat reply. ---
+function showAnswer(card, answer, custom) {
+    if (card.draftKey) {
+        try { sessionStorage.removeItem(card.draftKey); } catch {}
     }
+    const summary = document.createElement('div');
+    summary.className = 'decision-resolved';
+    summary.setAttribute('role', 'status');
+    const label = document.createElement('strong');
+    label.textContent = String(answer ?? '');
+    summary.append(custom ? 'You answered: ' : 'You chose: ', label);
+    card.removeAttribute('data-decision');
+    card.replaceChildren(summary);
 }
-window.resolveDecision = resolveDecision;
+
+function renderQuestion(card, msg) {
+    const meta = msg.metadata;
+    // The message UUID survives a server restart, unlike the session token.
+    // A draft stays in this tab and is never submitted on reload.
+    if (msg.uid) card.draftKey = 'decision-draft:' + msg.uid;
+    if (meta.resolved) return showAnswer(card, meta.chosen, meta.custom);
+    card.dataset.decision = msg.id;
+    card.setAttribute('role', 'group');
+    card.setAttribute('aria-label', 'Choose a reply');
+    const send = document.createElement('button');
+    send.type = 'button';
+    send.className = 'decision-send';
+    send.textContent = 'Send reply';
+    send.disabled = true;
+    const status = document.createElement('span');
+    status.setAttribute('role', 'status');
+    const custom = document.createElement('textarea');
+    custom.rows = 2;
+    custom.placeholder = 'Type your answer · Enter to send · Shift+Enter for a new line';
+    custom.setAttribute('aria-label', 'Your answer');
+    const editor = document.createElement('div');
+    editor.className = 'decision-other';
+    editor.hidden = true;
+    editor.append(custom);
+    let selected;
+    let sending = false;
+    function update() {
+        const tooLong = selected === null && Array.from(custom.value).length > 2000;
+        send.disabled = sending || tooLong || !(selected || (selected === null && custom.value.trim()));
+        status.textContent = tooLong ? 'Use at most 2,000 characters.' : '';
+    }
+    function option(value, index) {
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'decision-choice';
+        if (value === null) btn.classList.add('decision-other-btn');
+        else btn.dataset.index = index;
+        btn.setAttribute('aria-pressed', 'false');
+        if (value === null || index < 9) {
+            const key = document.createElement('span');
+            key.className = 'decision-key';
+            key.textContent = value === null ? '✎' : String(index + 1);
+            btn.append(key);
+        }
+        btn.append(document.createTextNode(value ?? 'Other… type your own answer'));
+        btn.addEventListener('click', () => {
+            selected = value;
+            editor.hidden = value !== null;
+            card.querySelectorAll('.decision-choice').forEach(b => b.setAttribute('aria-pressed', String(b === btn)));
+            update();
+            if (value === null) custom.focus();
+        });
+        card.append(btn);
+        return btn;
+    }
+    meta.choices.filter(c => typeof c === 'string' && c.trim()).forEach(option);
+    const other = option(null);
+    custom.addEventListener('input', () => {
+        update();
+        if (!card.draftKey) return;
+        try {
+            if (custom.value) sessionStorage.setItem(card.draftKey, custom.value);
+            else sessionStorage.removeItem(card.draftKey);
+        } catch {}
+    });
+    custom.addEventListener('keydown', e => {
+        if (e.isComposing || e.keyCode === 229) return;
+        if (e.key === 'Enter' && !e.shiftKey) {
+            e.preventDefault();
+            if (!e.repeat) send.click();
+        } else if (e.key === 'Escape') {
+            e.preventDefault();
+            editor.hidden = true;
+            selected = undefined;
+            other.setAttribute('aria-pressed', 'false');
+            other.focus();
+            update();
+        }
+    });
+    const actions = document.createElement('div');
+    actions.className = 'decision-actions';
+    actions.append(status, send);
+    card.append(editor, actions);
+    if (card.draftKey) {
+        try { custom.value = sessionStorage.getItem(card.draftKey) || ''; } catch {}
+        if (custom.value) {
+            selected = null;
+            editor.hidden = false;
+            other.setAttribute('aria-pressed', 'true');
+            update();
+            if (!send.disabled) status.textContent = 'Draft restored. Review before sending.';
+        }
+    }
+    send.addEventListener('click', async () => {
+        if (sending || send.disabled) return;
+        sending = true;
+        card.querySelectorAll('button,textarea').forEach(el => el.disabled = true);
+        status.textContent = 'Sending…';
+        try {
+            const result = await resolveDecision(msg.id, selected, custom.value);
+            showAnswer(card, result.chosen, result.custom ?? (selected === null));
+        } catch (error) {
+            sending = false;
+            card.querySelectorAll('button,textarea').forEach(el => el.disabled = false);
+            status.textContent = error.replyHint || 'Reply not confirmed. Check the chat before retrying.';
+        }
+    });
+}
+
+async function resolveDecision(msgId, choice, text) {
+    const res = await fetch('/api/messages/' + msgId + '/resolve_decision', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'X-Session-Token': SESSION_TOKEN },
+        body: JSON.stringify(choice === null ? {other: text} : {choice}),
+        signal: AbortSignal.timeout(15000),
+    });
+    const result = await res.json();
+    if ((!res.ok && result.error !== 'already resolved') || typeof result.chosen !== 'string') {
+        const error = new Error('Reply not confirmed');
+        if (res.status === 400 && choice === null && result.error === 'choice is required') {
+            error.replyHint = 'This server needs a restart for typed replies. Copy your draft or reply in chat.';
+        } else if (res.status === 403) {
+            error.replyHint = 'Session expired. Reload the page and review your reply.';
+        } else if (res.status === 404) {
+            error.replyHint = 'This question is no longer available. Reply in chat instead.';
+        } else if (res.status === 503) {
+            error.replyHint = 'Server could not save your reply. Try again later.';
+        }
+        throw error;
+    }
+    return result;
+}
+
+// Keys 1-9 select a suggestion in the latest visible question.
+document.addEventListener('keydown', (e) => {
+    if (e.defaultPrevented || e.isComposing || e.repeat || e.ctrlKey || e.metaKey || e.altKey ||
+        !/^[1-9]$/.test(e.key) || document.querySelector('dialog[open]')) return;
+    const t = e.target;
+    if (t && (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName))) return;
+    const card = [...document.querySelectorAll('.decision-choices[data-decision]')].reverse()
+        .find(el => el.getClientRects().length);
+    const btn = card?.querySelector('.decision-choice[data-index="' + (Number(e.key) - 1) + '"]');
+    if (btn) { e.preventDefault(); btn.click(); btn.focus(); }
+});
 
 // --- Help Guide (row-based layout with stacked modal fallback) ---
 var _helpOpen = false;

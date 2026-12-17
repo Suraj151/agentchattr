@@ -105,6 +105,31 @@ class SessionChoiceTests(unittest.TestCase):
         assert len(replies) == 1
         assert sessions.get(1)['state'] == 'waiting'
 
+    def _send(self, question, body):
+        request = Mock()
+        async def read(): return body
+        request.json = read
+        return asyncio.run(app.resolve_decision(question['id'], request))
+
+    def test_typed_other_answer_resolves_and_replies(self):
+        sessions, messages, engine, trigger, timers = self.fixture
+        question = ask(messages)
+        result = self._send(question, {'other': '  Purple, with a dark border  '})
+        assert result == {'ok': True, 'chosen': 'Purple, with a dark border'}
+        meta = messages.get_by_id(question['id'])['metadata']
+        assert meta['resolved'] and meta['custom'] and meta['chosen'] == 'Purple, with a dark border'
+        replies = [m for m in messages._messages if m.get('reply_to') == question['id']]
+        assert [r['text'] for r in replies] == ['@claude Purple, with a dark border']
+        assert self._send(question, {'other': 'again'}).status_code == 400
+
+    def test_blank_other_and_unlisted_choice_rejected(self):
+        sessions, messages, engine, trigger, timers = self.fixture
+        question = ask(messages)
+        assert self._send(question, {'other': '   '}).status_code == 400
+        assert self._send(question, {'choice': 'Red'}).status_code == 400
+        assert self._send(question, ['x']).status_code == 400
+        assert not messages.get_by_id(question['id'])['metadata']['resolved']
+
     def test_old_choice_cannot_answer_current_question(self):
         sessions, messages, engine, trigger, timers = self.fixture
         old_question = ask(messages)

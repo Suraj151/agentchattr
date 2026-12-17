@@ -13,6 +13,7 @@ How it works:
 """
 
 import os
+import re
 import shlex
 import shutil
 import subprocess
@@ -68,7 +69,22 @@ def _drop_buffer(name: str) -> None:
                    capture_output=True, timeout=TMUX_COMMAND_TIMEOUT)
 
 
-def inject(text: str, *, tmux_session: str, delay: float = 0.3) -> bool:
+# Session names and pane IDs may be reused after an exit or tmux server restart.
+_OWNER_FORMAT = "#{pid} #{session_id} #{pane_id} #{pane_pid}"
+
+
+def _owned_pane(identity):
+    if not re.fullmatch(rb"[0-9]+ [$][0-9]+ %[0-9]+ [0-9]+", identity):
+        return None
+    pane = identity.split()[2].decode("ascii")
+    result = subprocess.run(
+        ["tmux", "display-message", "-p", "-t", pane, _OWNER_FORMAT],
+        capture_output=True, timeout=TMUX_COMMAND_TIMEOUT,
+    )
+    return pane if result.returncode == 0 and result.stdout.strip() == identity else None
+
+
+def inject(text: str, *, tmux_session: str, delay: float = 0.3, identity=None) -> bool:
     """Deliver text to the agent CLI as ONE bracketed paste, then press Enter.
 
     Why a paste and not send-keys: a pty's raw input queue is finite (1024
@@ -91,7 +107,7 @@ def inject(text: str, *, tmux_session: str, delay: float = 0.3) -> bool:
     """
     buffer_name = f"agentchattr-inject-{os.getpid()}-{uuid.uuid4().hex[:8]}"
     try:
-        return _deliver(text, tmux_session, buffer_name, delay)
+        return _deliver(text, tmux_session, buffer_name, delay, identity)
     except Exception as exc:  # launching tmux itself failed, not a non-zero exit
         print(f"  INJECT FAILED: {type(exc).__name__}: {exc}")
         try:
@@ -101,9 +117,9 @@ def inject(text: str, *, tmux_session: str, delay: float = 0.3) -> bool:
         return False
 
 
-def _deliver(text: str, tmux_session: str, buffer_name: str, delay: float) -> bool:
+def _deliver(text: str, tmux_session: str, buffer_name: str, delay: float, identity=None) -> bool:
     """The paste-then-Enter sequence; every tmux exit status is checked."""
-    pane = _pane_id(tmux_session)
+    pane = _pane_id(tmux_session) if identity is None else _owned_pane(identity)
     if pane is None:
         print(f"  INJECT FAILED: no pane for tmux session {tmux_session!r}")
         return False
@@ -120,6 +136,9 @@ def _deliver(text: str, tmux_session: str, buffer_name: str, delay: float) -> bo
         return False
 
     # -p: bracket the paste if the pane asked for it; -d: drop the buffer after.
+    if identity is not None and _owned_pane(identity) != pane:
+        _drop_buffer(buffer_name)
+        return False
     pasted = subprocess.run(
         ["tmux", "paste-buffer", "-p", "-d", "-b", buffer_name, "-t", pane],
         capture_output=True, timeout=TMUX_COMMAND_TIMEOUT,
@@ -132,6 +151,8 @@ def _deliver(text: str, tmux_session: str, buffer_name: str, delay: float) -> bo
 
     # Scale delay with text length so longer prompts get more processing time
     time.sleep(max(delay, len(text) * 0.001))
+    if identity is not None and _owned_pane(identity) != pane:
+        return False
     entered = subprocess.run(
         ["tmux", "send-keys", "-t", pane, "Enter"],
         capture_output=True, timeout=TMUX_COMMAND_TIMEOUT,
@@ -233,8 +254,13 @@ def run_agent(
     abs_cwd = str(Path(cwd).resolve())
 
     # Wire up injection with the tmux session name
-    inject_fn = lambda text: inject(text, tmux_session=session_name, delay=inject_delay)
-    start_watcher(inject_fn)
+    identity = b""
+    watching = False
+
+    def deliver(text):
+        target = identity
+        return bool(target) and inject(text, tmux_session=session_name,
+                                       delay=inject_delay, identity=target)
 
     print(f"  Using tmux session: {session_name}")
     print(f"  Detach: Ctrl+B, D  (agent keeps running)")
@@ -242,46 +268,43 @@ def run_agent(
 
     while True:
         try:
-            # Clean up stale session from a previous crash
-            subprocess.run(
-                ["tmux", "kill-session", "-t", _exact(session_name)],
-                capture_output=True,
-            )
-
-            # Create tmux session running the agent CLI
+            # new-session fails atomically on a duplicate. Never remove a
+            # session just because its name happens to match our registration.
             result = subprocess.run(
-                ["tmux", "new-session", "-d", "-s", session_name,
+                ["tmux", "new-session", "-d", "-P", "-F", _OWNER_FORMAT, "-s", session_name,
                  "-c", abs_cwd, agent_cmd],
-                env=env,
+                env=env, stdout=subprocess.PIPE,
             )
             if result.returncode != 0:
-                print(f"  Error: failed to create tmux session (exit {result.returncode})")
+                print(f"  Could not create {session_name}. Check tmux ls for an existing agent.")
                 break
-
-            # Attach — blocks until agent exits or user detaches (Ctrl+B, D)
-            subprocess.run(["tmux", "attach-session", "-t", _exact(session_name)])
-
-            # Check: did the agent exit, or did the user just detach?
-            if _session_exists(session_name):
-                # Session still alive — user detached, agent running in background.
-                # Keep the wrapper alive so the local proxy and heartbeats survive.
+            identity = result.stdout.strip()
+            if identity and _owned_pane(identity):
+                if not watching:
+                    start_watcher(deliver)
+                    watching = True
+                subprocess.run(["tmux", "attach-session", "-t", identity.split()[1].decode("ascii")])
+            else:
+                print("  No verified agent pane. Automatic input is disabled.")
+            if _session_exists(session_name) and (not identity or _owned_pane(identity)):
                 print(f"\n  Detached. {agent.capitalize()} still running in tmux.")
                 print(f"  Reattach: tmux attach -t {session_name}")
-                while _session_exists(session_name):
+                while _session_exists(session_name) and (not identity or _owned_pane(identity)):
                     time.sleep(1)
                 break
 
-            # Session gone — agent exited
+            identity = b""
             if no_restart:
                 break
 
             print(f"\n  {agent.capitalize()} exited.")
-            print(f"  Restarting in 3s... (Ctrl+C to quit)")
+            print("  Restarting in 3s... (Ctrl+C to quit)")
             time.sleep(3)
         except KeyboardInterrupt:
-            # Kill the tmux session on Ctrl+C
-            subprocess.run(
-                ["tmux", "kill-session", "-t", _exact(session_name)],
-                capture_output=True,
-            )
+            # Only stop our own pane, preserving any panes the user added.
+            pane = _owned_pane(identity)
+            if pane:
+                subprocess.run(["tmux", "kill-pane", "-t", pane], capture_output=True)
             break
+        finally:
+            identity = b""

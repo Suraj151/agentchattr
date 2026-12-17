@@ -1,0 +1,58 @@
+"""Local dashboard. No CLI input, prompts, arguments or arbitrary commands."""
+from pathlib import Path
+
+import codex_overview
+import approvals
+from launch_settings import MODES as PRESETS, launch_args, read, save
+
+
+def provider(cfg):
+    return Path(cfg.get("command", "")).stem.lower()
+
+
+def selected(directory, cli):
+    return read(directory, cli)["preset"]
+
+
+def collect(cfg, instances, status):
+    entries = []
+    configs = cfg.get("agents", {})
+    directory = cfg.get("server", {}).get("data_dir", "./data")
+    sources = {}
+    for name, instance in instances.items():
+        agent = configs.get(instance["base"], {})
+        cli = provider(agent)
+        cwd = (Path(__file__).parent / agent.get("cwd", ".")).resolve()
+        sources[name] = (cli, cwd)
+    for name, (cli, cwd) in sources.items():
+        info = status.get(name, {})
+        online = info.get("available", False)
+        row = {}
+        if cli in PRESETS:
+            row.update(provider=cli, **read(directory, cli))
+            # Ambiguous concurrent sessions must not be assigned to the wrong pill.
+            peers = sum(src == (cli, cwd) and bool(status.get(n, {}).get("available"))
+                        for n, src in sources.items())
+            if online and peers == 1:
+                try:
+                    if cli == "claude":
+                        import claude_overview as adapter
+                    else:
+                        adapter = codex_overview
+                    row.update(adapter.snapshot(cwd))
+                except (ImportError, OSError, ValueError, TypeError, KeyError, AttributeError):
+                    row["state"] = "unknown"
+            if online:
+                single = sum(kind == cli for kind, _ in sources.values()) == 1
+                reason = approvals.pending(directory, name, cli, single=single)
+                if row.get("waiting") == "permission":
+                    reason = reason or "Claude Code is waiting for permission."
+                if reason:
+                    row.update(approval=reason, state="approval")
+        if not online:
+            row["state"] = "offline"
+        elif row.get("state", "unknown") == "unknown":
+            row["state"] = "active" if info.get("busy") else "unknown"
+        row.update(name=name, label=info.get("label") or name)
+        entries.append(row)
+    return {"agents": entries}

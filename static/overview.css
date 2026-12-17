@@ -1,0 +1,112 @@
+#overview-toggle, #approvals-toggle, #agent-overview button, #agent-overview select, #approvals-dialog button {
+    background: var(--bg-input); color: var(--text-on-accent); border: 1px solid var(--border-strong);
+    border-radius: 8px; padding: 6px 10px; font: inherit; cursor: pointer;
+}
+#overview-toggle, #approvals-toggle { font-size: 13px; flex: none; }
+#overview-toggle:hover, #approvals-toggle:hover, #agent-overview button:hover, #approvals-dialog button:hover { background: var(--accent); }
+#approvals-toggle.ov-pending { background: var(--warning); color: #1a1a1a; border-color: var(--warning); font-weight: 600; }
+#agent-overview, #approvals-dialog {
+    margin: auto; border-radius: 18px; border: 1px solid var(--border-strong);
+    color: var(--text-muted); background: var(--bg-header); width: min(760px, 94vw);
+    max-height: 86dvh; overflow: auto; padding: clamp(12px, 3vw, 24px);
+    font-size: 14px; line-height: 1.45; overflow-wrap: anywhere;
+}
+#approvals-dialog { width: min(640px, 94vw); }
+#approvals-dialog::backdrop, #agent-overview::backdrop { background: rgba(5,5,14,.75); }
+.ov-top, .ov-line { display: flex; gap: 10px; align-items: center; justify-content: space-between; flex-wrap: wrap; }
+.ov-top h2 { font-size: 20px; letter-spacing: -.4px; margin: 0; }
+#overview-note, .ov-help, .ov-agent small { color: var(--text); font-size: 12px; }
+#overview-note { margin: 6px 0 18px; }
+#overview-list { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 300px),1fr)); gap: 12px; }
+.ov-agent { background: var(--bg-msg); border-radius: 14px; border: 1px solid var(--border); padding: 15px; min-width: 0; }
+.ov-agent h3 { font-size: 17px; margin: 0; }
+.ov-agent .ov-live { color: var(--success); }
+.ov-metrics { display: grid; grid-template-columns: 1fr 1fr; gap: 9px; margin: 16px 0; }
+.ov-metric { display: flex; flex-direction: column; padding: 10px; gap: 3px; background: var(--bg-subtle); border-radius: 10px; }
+.ov-metric strong { font-size: 23px; font-variant-numeric: tabular-nums; }
+.ov-metric progress { width: 100%; height: 7px; accent-color: var(--success); margin-bottom: 4px; }
+.ov-line { font-size: 13px; margin: 8px 0; }
+.ov-agent details { margin-top: 14px; padding-top: 12px; border-top: 1px solid var(--border); font-size: 13px; }
+.ov-agent summary { cursor: pointer; }
+.ov-help { margin: 16px 0 0; }
+@media (max-width: 620px) {
+    #overview-toggle { font-size: 12px; padding: 5px; }
+    #agent-overview { max-height: 90dvh; }
+}
+/* Keep header controls inside the mobile viewport so the modal centers on screen. */
+@media (max-width: 620px) {
+    header { flex-wrap: wrap; gap: 8px; padding: 8px; }
+    .header-left { max-width: 100%; flex-wrap: wrap; overflow-wrap: anywhere; }
+    .header-right { width: 100%; flex-wrap: wrap; gap: 6px; }
+    #agent-status:not(:empty) { flex-basis: 100%; max-width: 100%; }
+}
+
+.ov-alert:not([hidden]) {
+    color: var(--warning); background: var(--bg-msg); padding: 10px 14px;
+    border-left: 3px solid var(--warning); font-size: 14px; overflow-wrap: anywhere;
+    max-height: 24vh; overflow-y: auto; flex-shrink: 0;
+}
+.ov-agent .ov-alert { margin-top: 12px; }
+.ov-alert p { margin: 6px 0 0; color: var(--text); font-size: 12px; }
+
+#ov-panel {width:100%; height: min(460px,62vh); border:0; border-radius: 12px; background: var(--bg-msg)}
+#ov-terminal-list:empty {display:none}
+#ov-terminal-list {margin: 0 0 12px; display: grid; gap: 8px}
+.ov-term-item {padding: 10px 12px; border-radius: 10px; background: var(--bg-msg); border-left: 3px solid var(--warning)}
+.ov-term-item strong {color: var(--text)}
+#ov-count {color: var(--warning)}
+
+#live-room { width:100%; flex:1; border:none; min-height:0; }
+#ov-chat { background:var(--accent); color:white; border:0; border-radius:8px; padding:8px 12px; cursor:pointer; }
+
+.ov-strip {flex:none; display:grid; padding:4px 12px; background:var(--bg-header); border-top:1px solid var(--border); max-height:120px; overflow:auto}
+.ov-row, .ov-name {font:inherit; font-size:12px; display:flex; align-items:center; gap:8px; min-width:0; cursor:pointer; color:var(--text-muted); background:transparent; border:0; border-radius:6px; padding:4px 6px}
+.ov-row:hover, .ov-name:hover {background:var(--accent-soft)}
+.ov-row strong {flex:0 0 190px; min-width:0; text-align:left; overflow:hidden; white-space:nowrap; text-overflow:ellipsis}
+.ov-row span {overflow:hidden; white-space:nowrap; text-overflow:ellipsis}
+.ov-row::before, .ov-name::before {content:""; width:7px; height:7px; flex:none; border-radius:50%; background:var(--text-dim)}
+:is(.ov-row,.ov-name):is([data-state=working],[data-state=tool],[data-state=active])::before {background:var(--success); box-shadow:0 0 7px var(--success-soft)}
+:is(.ov-row,.ov-name)[data-state=approval]::before {background:var(--warning)}
+.ov-chosen {border-color:var(--accent)}
+#ov-names {display:flex; gap:6px}
+#ov-names .ov-name {background:var(--bg-input); padding:6px 10px}
+#app:has(#live-room) {height:100dvh; overflow:hidden}
+#app:has(#live-room) header {display:flex; flex-direction:row; flex-wrap:wrap; padding:7px 12px}
+#live-room {display:block; flex:1 1 0; min-height:0; min-width:0}
+@media(max-width:500px){.ov-row strong {flex-basis:min(48%,170px)}.ov-strip {padding:3px}.ov-row {font-size:11px}}
+
+.ov-settings {padding:12px 0; border-top:1px solid var(--border);font-size:13px}
+.ov-settings select {max-width:65%;min-width:0;text-overflow:ellipsis}
+.ov-settings small {display:block}
+.ov-settings .ov-save {margin-top:8px}
+.ov-save:disabled {opacity:.55;cursor:default}
+
+#ov-pair {
+    flex: none; width: 100%; padding: 8px 12px; border: 0; border-bottom: 1px solid var(--border);
+    background: var(--bg-header); color: var(--text); font: 600 13px/1.4 system-ui;
+    cursor: pointer; text-align: center; overflow-wrap: anywhere;
+}
+#ov-pair:not(:disabled):hover, #ov-pair:focus-visible { background: var(--bg-input); text-decoration: underline; }
+#ov-pair:disabled { cursor: wait; color: var(--text-muted); }
+#ov-pair[hidden] { display: none; }
+
+#overview-toggle.ov-pending {
+    background: #ffcc61; border-color: #ffda86; color: #251a04;
+    font-weight: 700; font-variant-numeric: tabular-nums;
+}
+#overview-toggle.ov-pending:hover { background: #ffe19d; }
+
+.ov-settings .ov-line {flex-direction:column;align-items:stretch;gap:4px}
+.ov-settings .ov-line select {max-width:100%;width:100%}
+.ov-settings .ov-policy {color:var(--text-on-accent);margin:8px 0}
+
+#agent-status .status-pill.ov-terminal {border-color:#ffcc61;background:#352b17;opacity:1}
+#agent-status .ov-terminal .status-dot {background:#ffcc61;animation:none}
+#agent-status .ov-terminal .status-label, .ov-agent .ov-terminal,
+.ov-row[data-state=approval], .ov-row[data-state=approval] strong {color:#ffcc61}
+.ov-row[data-state=approval]::before {background:#ffcc61}
+.ov-row[data-state=approval] span {font-weight:600}
+
+#agent-status .status-pill:not(.pending) .status-dot {background: var(--text-dim); transition: none}
+#agent-status .status-pill.working .status-dot {background: var(--success)}
+#agent-status .status-pill.ov-terminal .status-dot {background: #ffcc61}

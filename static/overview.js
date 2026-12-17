@@ -1,0 +1,507 @@
+(() => {
+    const dialog = document.querySelector('#agent-overview');
+    const list = document.querySelector('#overview-list');
+    const note = document.querySelector('#overview-note');
+    const toggle = document.querySelector('#overview-toggle');
+    const approvals = document.querySelector('#approvals-dialog');
+    const approvalsToggle = document.querySelector('#approvals-toggle');
+    const terminalList = document.querySelector('#ov-terminal-list');
+    if (window.self !== window.top) {
+        toggle.hidden = true;
+        approvalsToggle.hidden = true;
+        return;
+    }
+    const states = { approval: 'Approval in terminal',  working: 'Working', tool: 'Using a tool', idle: 'Ready', unknown: 'No recent signal',
+        offline: 'Offline', active: 'Working' };
+    const labels = { default: 'Launcher defaults', 'read-only': 'Read only', plan: 'Plan mode', acceptEdits:'Accept edits', auto:'Auto', locked:'Read only · No escalation' };
+    const headers = { 'X-Session-Token': window.__SESSION_TOKEN__ || '' };
+    const busy = state => ['working', 'tool', 'active'].includes(state);
+    function el(tag, text, cls) {
+        const item = document.createElement(tag);
+        if (cls) item.className = cls;
+        if (text != null) item.textContent = text;
+        return item;
+    }
+    function age(t) {
+        if (!t) return '';
+        const s = Math.max(0, Math.floor(Date.now() / 1000 - t));
+        return s < 60 ? s + 's ago' : s < 3600 ? Math.floor(s / 60) + 'm ago' : Math.floor(s / 3600) + 'h ago';
+    }
+    function metric(label, value, detail) {
+        const box = el('div', null, 'ov-metric');
+        const pct = Number.isFinite(value) ? Math.min(100, Math.max(0, value)) : null;
+        box.append(el('span', label), el('strong', pct === null ? '—' : Math.round(pct) + '%'));
+        if (pct !== null) {
+            const meter = el('progress');
+            meter.setAttribute('aria-label', label);
+            meter.max = 100;
+            meter.value = pct;
+            box.append(meter);
+        }
+        box.append(el('small', detail || 'Unavailable'));
+        return box;
+    }
+    const strip = el('div', null, 'ov-strip');
+    strip.setAttribute('aria-label', 'Current agent activity');
+    const app = document.querySelector('#app');
+    app?.append(strip);
+    const names = document.querySelector('#ov-names');
+    function focusAgent(name) {
+        reveal();
+        refresh().then(() => {
+            for (const section of list.children) {
+                const chosen = section.dataset.agent === name;
+                section.classList.toggle('ov-chosen', chosen);
+                if (chosen) section.scrollIntoView({block:'nearest'});
+            }
+        });
+    }
+    const statusPills = document.getElementById('agent-status');
+    let activity = new Map();
+    function syncStatusPills() {
+        for (const pill of statusPills?.querySelectorAll('.status-pill') || []) {
+            if (pill.classList.contains('pending')) continue;
+            const agent = activity.get(pill.id.slice('status-'.length));
+            const state = agent?.state;
+            const waiting = !!agent?.approval || state === 'approval';
+            pill.classList.toggle('ov-terminal', waiting);
+            if (agent) {
+                pill.dataset.activity = waiting ? 'available' : busy(state) ? 'working' :
+                    state === 'offline' ? 'offline' : 'available';
+                pill.dataset.activityLabel = waiting ? 'Approval needed' :
+                    state === 'unknown' ? 'No signal' : states[state] || 'Unknown';
+            } else {
+                delete pill.dataset.activity;
+                delete pill.dataset.activityLabel;
+            }
+            renderStatusPill(pill);
+        }
+    }
+    if (statusPills) new MutationObserver(syncStatusPills).observe(statusPills, {childList:true});
+    function updateStrip(agents) {
+        const lines = [], pills = [];
+        for (const a of agents) {
+            const count = (a.children || []).filter(c => busy(c.state)).length;
+            const work = a.state === 'tool' && a.tool ? 'Running ' + a.tool : states[a.state] || 'Unknown';
+            const left = a.context_left ?? (a.capacity && Number.isFinite(a.tokens) ? 100 * (1 - a.tokens / a.capacity) : null);
+            const pct = Number.isFinite(left) ? 100 - left : null;
+            const parts = [work];
+            if (count) parts.push(count + (count === 1 ? ' worker' : ' workers'));
+            if (Number.isFinite(pct)) parts.push(Math.min(100, Math.max(0, Math.round(pct))) + '% context used');
+            if (Number.isFinite(a.session_left)) parts.push(Math.round(100 - a.session_left) + '% 5h used');
+            if (Number.isFinite(a.weekly_left)) parts.push(Math.round(100 - a.weekly_left) + '% week used');
+            const line = el('button', '', 'ov-row');
+            line.type = 'button';
+            line.dataset.agent = a.name;
+            line.dataset.state = a.state;
+            const name = a.label || a.name;
+            const model = typeof a.model === 'string' ? a.model.trim() : '';
+            const claude = /^claude-(opus|sonnet|haiku)-(\d+)-(\d+)(?:-\d{8})?$/i.exec(model);
+            const current = claude ? claude[1][0].toUpperCase() + claude[1].slice(1) + ' ' + claude[2] + '.' + claude[3] : model;
+            const known = current && !/^(unknown|default|unavailable|—)$/i.test(current);
+            const tag = el('strong', known ? name + ' (' + current + ')' : name);
+            line.append(tag, el('span', parts.join(' · ')));
+            line.title = [tag.textContent, ...parts].join(' · ');
+            line.onclick = () => focusAgent(a.name);
+            lines.push(line);
+            const pill = el('button', a.label || a.name, 'ov-name');
+            pill.type = 'button';
+            pill.dataset.agent = a.name;
+            pill.dataset.state = a.state;
+            pill.title = work;
+            pill.onclick = line.onclick;
+            pills.push(pill);
+        }
+        updateButtons(strip, lines);
+        if (names) updateButtons(names, pills);
+    }
+    function updateButtons(parent, buttons) {
+        const focused = document.activeElement;
+        const index = Array.from(parent.children).indexOf(focused);
+        if (index < 0 || !buttons[index] || focused.dataset.agent !== buttons[index].dataset.agent) {
+            parent.replaceChildren(...buttons);
+            return;
+        }
+        const next = buttons[index];
+        focused.title = next.title;
+        focused.dataset.state = next.dataset.state;
+        focused.replaceChildren(...next.childNodes);
+        for (const child of Array.from(parent.children)) if (child !== focused) child.remove();
+        focused.before(...buttons.slice(0, index));
+        focused.after(...buttons.slice(index + 1));
+    }
+    const policies = {
+        default: ['Use launcher settings', 'Keep the permissions configured in the launcher and CLI.'],
+        'read-only': ['Read only · ask to escalate', 'Codex can read files and request approval for writes or restricted commands.'],
+        locked: ['Read only · block escalation', 'Codex stays read only. Commands needing more access fail without asking.'],
+        plan: ['Plan only', 'Claude can inspect and plan. Approve a plan before implementation.'],
+        acceptEdits: ['Accept file edits', 'Claude can edit files without asking. Other actions may need approval.'],
+        auto: ['Automatic review', 'Claude evaluates actions automatically. Some actions run without asking you.']
+    };
+    const drafts = new Map();
+    const savedNotice = new Map();
+    function updateSave(button) {
+        if (button.dataset.saving === 'true') return;
+        const labels = {paired:'Review changes', checking:'Checking pairing…',
+            waiting:'Waiting for Ubuntu…', offline:'View pairing setup', reconnecting:'Check connection'};
+        button.textContent = labels[pairState] || 'Pair to review changes';
+        button.disabled = button.dataset.dirty !== 'true' || ['waiting','checking','request','prompt','cooldown'].includes(pairState);
+    }
+    function controls(a) {
+        const box = el('div', null, 'ov-settings');
+        const draft = drafts.get(a.name) || { model:a.nextModel || 'default', preset:a.preset };
+        const description = el('small', '', 'ov-policy');
+        function explain() {
+            description.textContent = (policies[draft.preset]?.[1] || draft.preset) +
+                ' Applies at the next launch. Existing chat permissions stay in effect.';
+        }
+        explain();
+        function menu(label, options, field) {
+            const row = el('label', label, 'ov-line');
+            const select = el('select');
+            select.name = field;
+            select.setAttribute('aria-label', a.name + ' ' + label);
+            for (const opt of options) select.add(new Option(field === 'preset' ? (policies[opt]?.[0] || opt) : (labels[opt] || opt), opt));
+            select.value = draft[field];
+            select.disabled = !!draft.saving;
+            select.onchange = () => {
+                draft[field] = select.value;
+                explain();
+                savedNotice.delete(a.name);
+                const changed = draft.model !== a.nextModel || draft.preset !== a.preset;
+                draft.message = changed ? 'Unsaved changes. Review to save.' : 'No changes.';
+                if (!changed) {
+                    drafts.delete(a.name);
+                    info.textContent = draft.message;
+                    submit.dataset.dirty = 'false';
+                    updateSave(submit);
+                    return;
+                }
+                drafts.set(a.name, draft);
+                info.textContent = draft.message;
+                submit.dataset.dirty = 'true';
+                updateSave(submit);
+            };
+            row.append(select);
+            return row;
+        }
+        const info = el('small', draft.message || savedNotice.get(a.name) || 'Current session stays active.');
+        const submit = el('button', draft.saving ? 'Awaiting owner' : 'Review changes', 'ov-save');
+        submit.type = 'button';
+        submit.dataset.dirty = String(drafts.has(a.name));
+        submit.dataset.saving = String(!!draft.saving);
+        submit.disabled = !!draft.saving;
+        updateSave(submit);
+        submit.onclick = async event => {
+            if (pairState !== 'paired') {
+                startPair(event);
+                return;
+            }
+            submit.dataset.saving = 'true';
+            draft.saving = true;
+            draft.message = 'Confirm in the Approvals window.';
+            openApprovals();
+            info.textContent = draft.message;
+            box.querySelectorAll('button,select').forEach(x => x.disabled = true);
+            try {
+                const response = await fetch('/api/overview/preset', {method:'POST',
+                    headers:{...headers,'Content-Type':'application/json'},
+                    body:JSON.stringify({name:a.name,model:draft.model,preset:draft.preset})});
+                const result = (await response.json()).result;
+                if (response.ok && result === 'saved') {
+                    drafts.delete(a.name);
+                    draft.message = 'Saved. Relaunch this agent to apply.';
+                    savedNotice.set(a.name, draft.message);
+                } else {
+                    draft.message = ({denied:'Declined. Settings unchanged.',pending:'Another change is pending.',
+                        unpaired:'No confirmation received. Settings unchanged. Review again to retry.'})[result] || 'Settings unchanged.';
+                }
+            } catch { draft.message = 'Could not verify the save. Check the selected values.'; }
+            finally {
+                rendered = '';
+                draft.saving = false;
+                info.textContent = draft.message;
+                refresh();
+            }
+        };
+        box.append(el('strong','Next launch'), menu('Model', a.models || ['default'], 'model'),
+                   menu('Permissions', a.choices, 'preset'), description, info, submit);
+        return box;
+    }
+    function card(a, expanded) {
+        const box = el('section', null, 'ov-agent');
+        box.dataset.agent = a.name;
+        const head = el('div', null, 'ov-line');
+        head.append(el('h3', a.label || a.name), el('b', states[a.state] || 'Unknown', a.approval ? 'ov-terminal' : busy(a.state) ? 'ov-live' : ''));
+        box.append(head, el('small', ['@' + a.name, a.model, age(a.updated)].filter(Boolean).join(' · ')));
+        if (a.approval) {
+            const callout = el('div', a.approval, 'ov-alert');
+            callout.append(el('p', 'Review the exact request in the ' + a.provider + ' terminal. This prompt needs a terminal response. For future requests, review the room’s PermissionRequest hook in /hooks.'));
+            box.append(callout);
+        }
+        const metrics = el('div', null, 'ov-metrics');
+        const context = Number.isFinite(a.context_left) ? a.context_left : a.capacity && Number.isFinite(a.tokens) ? 100 * (1 - a.tokens / a.capacity) : null;
+        const used = v => Number.isFinite(v) ? 100 - v : null;
+        metrics.append(metric('Context used', used(context), Number.isFinite(a.tokens) ? a.tokens.toLocaleString() + ' tokens used' : ''),
+            metric('Week used', used(a.weekly_left), a.reset ? 'Resets ' + new Date(1000 * a.reset).toLocaleString() : Number.isFinite(a.weekly_left) ? 'Reset unavailable' : ''));
+        if (Number.isFinite(a.session_left))
+            metrics.append(metric('5h used', used(a.session_left), a.session_reset ? 'Resets ' + new Date(1000 * a.session_reset).toLocaleString() : ''));
+        box.append(metrics);
+        if (a.provider === 'claude' && !Number.isFinite(a.weekly_left))
+            box.append(el('small', 'Weekly data appears when Claude Code reports it through the status line.'));
+        const line = el('div', 'Current permissions', 'ov-line');
+        line.append(el('strong', a.permissions || '—'));
+        box.append(line);
+        if (a.choices?.length) box.append(controls(a));
+        const kids = a.children;
+        const tree = el('details');
+        tree.dataset.agent = a.name;
+        tree.open = expanded.has(a.name);
+        tree.append(el('summary', 'Background agents · ' + (kids ? kids.filter(k => busy(k.state)).length +
+            ' active / ' + kids.length + ' seen' : 'unavailable')));
+        for (const child of kids || []) {
+            const item = el('div', child.name, 'ov-line');
+            item.append(el('span', [states[child.state] || 'Unknown', age(child.updated)].filter(Boolean).join(' · ')));
+            tree.append(item);
+        }
+        box.append(tree);
+        return box;
+    }
+    const header = document.querySelector('#app > header');
+    let terminalCount = 0;
+    let browserCount = 0;
+    function updateBadge() {
+        const count = terminalCount + browserCount;
+        const label = count ? 'Approvals (' + count + ')' : 'Approvals';
+        if (approvalsToggle.textContent !== label) approvalsToggle.textContent = label;
+        approvalsToggle.classList.toggle('ov-pending', count > 0);
+        approvalsToggle.title = count ? browserCount + ' here · ' + terminalCount + ' in a terminal' : 'No pending requests';
+        toggle.classList.remove('ov-pending');
+    }
+    function setBrowserCount(count) {
+        browserCount = count;
+        document.querySelector('#ov-count').textContent = count ? '(' + count + ' pending)' : '';
+        updateBadge();
+    }
+    // Share the latest status response with the dialog. Never persist a
+    // snapshot or use it to authorize an action.
+    let latest = null;
+    let received;
+    let rendered = '';
+    let stripKey = '';
+    function renderCards() {
+        if (!latest) return;
+        const agents = latest;
+        const key = JSON.stringify([agents, agents.map(a => [age(a.updated),
+            (a.children || []).map(c => age(c.updated))]), [...drafts], [...savedNotice]]);
+        note.textContent = agents.length ? (window.overviewPreview ? 'Live chat · Updated ' : 'Local sessions · Updated ') + received.toLocaleTimeString() : 'No agents registered';
+        if (rendered === key) return;
+        const expanded = new Set(Array.from(list.querySelectorAll('details[open]'), d => d.dataset.agent));
+        const cards = agents.map(a => card(a, expanded));
+        const editing = document.activeElement.closest('.ov-settings select')?.closest('.ov-agent');
+        const i = editing ? cards.findIndex(c => c.dataset.agent === editing.dataset.agent) : -1;
+        if (i < 0 || !cards[i].querySelector('.ov-settings')) {
+            list.replaceChildren(...cards);
+        } else {
+            // Keep the native dropdown open while all live readings change.
+            const settings = editing.querySelector('.ov-settings');
+            const next = cards[i].querySelector('.ov-settings');
+            for (const child of Array.from(editing.children)) if (child !== settings) child.remove();
+            while (next.previousSibling) settings.before(cards[i].firstChild);
+            while (next.nextSibling) settings.after(cards[i].lastChild);
+            for (const child of Array.from(list.children)) if (child !== editing) child.remove();
+            editing.before(...cards.slice(0, i));
+            editing.after(...cards.slice(i + 1));
+        }
+        rendered = editing ? '' : key;
+    }
+    function reveal() {
+        if (latest) renderCards();
+        else if (!note.textContent) note.textContent = 'Loading agent activity…';
+        if (!dialog.open) dialog.showModal();
+        dialog.scrollTop = 0;
+    }
+    // Approvals live in their own window, separate from the agent overview.
+    function openApprovals() {
+        if (!approvals.open) approvals.showModal();
+        approvals.scrollTop = 0;
+        if (panelRoom && (!frame.src || frame.hidden || Date.now() - lastSeen > 5000)) connectOwner();
+        // Ask the loaded panel to fetch pending requests immediately.
+        if (frame.src && frame.contentWindow) frame.contentWindow.postMessage({type: 'refresh'}, origin);
+    }
+    function renderTerminalWaits(agents) {
+        const rows = agents.filter(a => a.approval).map(a => {
+            const row = el('div', null, 'ov-term-item');
+            row.append(el('strong', (a.label || a.name) + ' · Terminal response required'), el('p', a.approval),
+                       el('small', 'Open the ' + (a.label || a.provider || a.name) + ' terminal to review and answer this prompt. Pairing cannot move it back here.'));
+            return row;
+        });
+        terminalList.replaceChildren(...rows);
+    }
+    function announce(agents) {
+        activity = new Map(agents.map(a => [a.name, a]));
+        terminalCount = agents.filter(a => a.approval).length;
+        renderTerminalWaits(agents);
+        syncStatusPills();
+        updateBadge();
+    }
+    const frame = document.querySelector('#ov-panel');
+    const origin = 'http://127.0.0.1:8312';
+    const notice = el('button', '', 'ov-pair');
+    notice.type = 'button';
+    notice.id = 'ov-pair';
+    notice.setAttribute('aria-live', 'polite');
+    header?.after(notice);
+    let pairState = '';
+    function showPair(state, seconds = 0) {
+        const labels = {
+            checking: 'Checking desktop approvals…',
+            offline: 'Prompts are in the terminal · View pairing setup',
+            code: 'Pair with your private code to review agent requests here →',
+            desktop: 'Pair to review agent requests here →',
+            waiting: 'Waiting for Ubuntu… Only use the system dialog',
+            request: seconds > 0 && seconds < 26 ? 'Previous window disconnected · Recovery in ' + seconds + ' s' :
+                'Check the paired window or close it to pair here',
+            prompt: 'Pairing paused · Check the open Ubuntu confirmation',
+            cooldown: 'Pairing paused · Please wait a few seconds',
+            retry: 'Pairing canceled or unavailable · Retry pairing',
+            reconnecting: 'Desktop approvals disconnected · Check the terminal'
+        };
+        if ((pairState === state && notice.textContent === (labels[state] || '')) || (state !== 'paired' && !Object.hasOwn(labels, state))) return;
+        pairState = state;
+        notice.hidden = state === 'paired';
+        notice.disabled = ['checking','waiting','request','prompt','cooldown'].includes(state);
+        notice.textContent = labels[state] || '';
+        list.querySelectorAll('.ov-save').forEach(updateSave);
+    }
+    showPair('checking');
+    notice.onclick = startPair;
+    function startPair(event) {
+        if (!event.isTrusted) return;
+        if (['desktop','retry'].includes(pairState) && frame.src && !frame.hidden) {
+            showPair('waiting');
+            frame.contentWindow.postMessage({type:'start-pair'}, origin);
+        } else {
+            openApprovals();
+        }
+    };
+    const hint = el('p', 'Checking the private approval panel…', 'ov-help');
+    hint.setAttribute('role', 'status');
+    frame.before(hint);
+    let checking = false;
+    let lastSeen = 0;
+    // The owner panel only accepts framing from the default chat ports, so a
+    // room on any other port (a preview or second room) uses terminal approvals.
+    const panelRoom = ['8300', '8311'].includes(location.port) || origin === location.origin;  // the latter: test fixture
+    async function connectOwner() {
+        if (!panelRoom) {
+            frame.hidden = true;
+            frame.removeAttribute('src');
+            showPair('offline');
+            notice.textContent = 'Approvals in terminal · desktop approvals are only available on port 8300';
+            hint.hidden = false;
+            hint.textContent = 'This room runs on port ' + (location.port || '80') + '. Answer agent requests in the agent terminal.';
+            setBrowserCount(0);
+            return;
+        }
+        if (checking || !['127.0.0.1','localhost'].includes(location.hostname)) return;
+        checking = true;
+        try {
+            await fetch(origin + '/ready', {mode:'no-cors', cache:'no-store', signal:AbortSignal.timeout(1800)});
+            if (!frame.src || Date.now() - lastSeen > 12000) {
+                setBrowserCount(0);
+                showPair('checking');
+                frame.hidden = true;
+                lastSeen = Date.now();
+                hint.hidden = false;
+                hint.textContent = 'Connecting to the private owner panel…';
+                frame.src = origin + '/';
+            }
+        } catch {
+            frame.hidden = true;
+            showPair('offline');
+            frame.removeAttribute('src');
+            hint.hidden = false;
+            hint.textContent = 'Panel offline. On Ubuntu, run sh macos-linux/install.sh from the checkout and restart AgentChattr. Retrying automatically.';
+            setBrowserCount(0);
+        } finally { checking = false; }
+    }
+    window.addEventListener('message', e => {
+        if (e.origin !== origin || e.source !== frame.contentWindow) return;
+        if (e.data?.type === 'owner-ready') {
+            lastSeen = Date.now();
+            showPair(e.data.state, Number.isInteger(e.data.seconds) ? e.data.seconds : 0);
+            frame.hidden = false;
+            hint.hidden = true;
+            return;
+        }
+        if (e.data?.type !== 'approval-count') return;
+        const n = e.data.count;
+        if (!Number.isInteger(n) || n < 0 || n > 8) return;
+        // Update the badge without interrupting a draft or reopening a dismissed request.
+        setBrowserCount(n);
+    });
+    if (['127.0.0.1','localhost'].includes(location.hostname)) {
+        connectOwner();
+        if (panelRoom) setInterval(connectOwner, 5000);
+    } else showPair('offline');
+    let loading = false;
+    async function refresh() {
+        if (loading) return;
+        loading = true;
+        try {
+            const read = () => fetch('/api/overview', { headers, cache: 'no-store', signal: AbortSignal.timeout(6000) });
+            let res = await read();
+            if (window.overviewPreview && res.status === 403) {
+                // A dashboard restart rotates its read token. Renew it without
+                // reloading chat or touching the separate owner pairing.
+                const root = await fetch('/', {cache:'no-store', signal:AbortSignal.timeout(6000), mode:'same-origin', redirect:'error'});
+                const token = (await root.text()).match(/window\.__SESSION_TOKEN__="([a-f0-9]{64})"/);
+                if (token) {
+                    headers['X-Session-Token'] = token[1];
+                    res = await read();
+                }
+            }
+            if (res.status === 404 && !window.overviewPreview && location.hostname === '127.0.0.1') {
+                toggle.onclick = () => location.assign('http://127.0.0.1:8311/');
+                return;
+            }
+            if (!res.ok) throw Error();
+            const { agents } = await res.json();
+            latest = agents;
+            received = new Date();
+            const key = JSON.stringify(agents);
+            if (key !== stripKey) {
+                updateStrip(agents);
+                announce(agents);
+                stripKey = key;
+            }
+            if (!dialog.open) return;
+            renderCards();
+        } catch {
+            latest = null;
+            stripKey = rendered = '';
+            announce([]);
+            list.replaceChildren();
+            strip.replaceChildren(el('span','Reconnecting to agent activity…'));
+            note.textContent = 'Reconnecting. Check the CLI for pending requests.';
+        }
+        finally { loading = false; }
+    }
+
+    toggle.onclick = () => {
+        reveal();
+        refresh();
+
+    };
+    setInterval(refresh, 3000);
+    refresh();
+    document.querySelector('#overview-close').onclick = () => dialog.close();
+    approvalsToggle.onclick = () => { openApprovals(); refresh(); };
+    document.querySelector('#approvals-close').onclick = () => approvals.close();
+    document.addEventListener('visibilitychange', () => {
+        refresh();
+        if (document.hidden || !document.documentElement.classList.contains('desktop')) return;
+        if (frame.src) frame.contentWindow?.postMessage({type:'refresh'}, origin);
+    });
+})();

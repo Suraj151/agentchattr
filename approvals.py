@@ -1,0 +1,92 @@
+"""Detect visible CLI approval prompts. Never return a command or send keys."""
+import os
+from pathlib import Path
+import re
+import shutil
+import subprocess
+
+
+def parse_prompt(provider, pane):
+    tail = pane[-12000:].strip()
+    questions = {
+        "codex": r"Would you like to (?:run the following command|make the following edits)\?",
+        "claude": r"Do you want to (?:proceed|allow|make this edit)",
+    }
+    if provider not in questions:
+        return None
+    markers = list(re.finditer(r"(?im)^[ \t]*" + questions[provider], tail))
+    if not markers:
+        return None
+    block = tail[markers[-1].start():]
+    # Answered menus remain in visible history. Only allow the CLI's own
+    # confirmation footer below the final choice, never later tool output.
+    yes = r"Yes, proceed" if provider == "codex" else r"Yes\b"
+    menu = re.search(r"(?m)^[ \t›❯>]*1\.\s+" + yes, block)
+    if not menu:
+        return None
+    no = re.search(r"(?m)^[ \t›❯>]*\d+\.[ \t]+No\b[^\n]*", block[menu.end():])
+    if not no:
+        return None
+    footer = block[menu.end() + no.end():].strip()
+    if footer and not re.fullmatch(
+            r"(?i)(?:press )?enter to confirm(?: or | · )esc to cancel|"
+            r"esc to cancel(?: · tab to amend(?: · ctrl\+e to explain)?)?", footer):
+        return None
+    if provider == "claude":
+        return "Review the requested action in Claude Code."
+    if provider == "codex":
+        # Codex wraps its question to the width of the terminal. Never join
+        # shell lines into a reason, even if the first line was cut short.
+        reason = re.search(r"(?im)^[ \t│┃]*(?:Reason|Justification):[ \t]*([^\n]+)", block)
+        if reason:
+            lines = [reason[1].strip()]
+            for raw in block[reason.end():].splitlines()[1:7]:
+                line = raw.strip(" │┃\t")
+                if (not line or lines[-1].endswith(("?", ".")) or
+                        re.match(r"[$>›❯#]|\d+\.|(?:Command|Shell):", line)):
+                    break
+                lines.append(line)
+            text = " ".join(lines)
+            if (4 <= len(text) <= 500 and
+                    not re.search(r"(?i)token|password|secret|api.key|bearer|credential|://|[=\x00-\x1f`$<>|]|[\w-]{32}", text)):
+                return text
+        # Fall back to a known program and a sanitized working directory only.
+        cmd = re.search(r"(?m)^\s*\$\s+([^\n]+)", block)
+        if cmd:
+            cwd = re.match(r"cd +(/[\w./-]+)\s*&&", cmd[1])
+            location = (" in " + cwd[1].split("/")[-1]) if cwd else ""
+            known = re.search(r"\b(python3?|node|npm|cargo|git|systemctl|gnome-terminal|bash)\b", cmd[1])
+            if known:
+                return "Run " + known[1] + location + ". Inspect the full command in the terminal."
+        return "Review the proposed command or edits in Codex."
+
+
+def pending(directory, name, provider, *, single=False):
+    if not re.fullmatch(r"[a-zA-Z0-9_-]{1,64}", name):
+        return None
+    root = Path(directory).resolve()
+    private = root / ("tmux-" + provider)
+    env = os.environ.copy()
+    if private.is_dir():
+        env.pop("TMUX", None)
+        env.pop("TMUX_PANE", None)
+        env["TMUX_TMPDIR"] = str(private)
+    binary = shutil.which("tmux") or str(root.parent / ".tools/bin/tmux")
+    def tmux(*args):
+        return subprocess.run([binary, *args], env=env, timeout=0.5,
+                              stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                              check=True).stdout.decode("utf-8", "replace")
+
+    target = "agentchattr-" + name
+    try:
+        # A chat rename leaves the wrapper's original tmux name unchanged.
+        # Never guess between multiple terminals or inspect unrelated sessions.
+        if single and private.is_dir() and provider in {"codex", "claude"}:
+            candidates = [n for n in tmux("list-sessions", "-F", "#{session_name}").splitlines()
+                          if re.fullmatch("agentchattr-" + provider + "(-[0-9]+)?", n)]
+            if target not in candidates and len(candidates) == 1:
+                target = candidates[0]
+        pane = tmux("capture-pane", "-p", "-J", "-t", "=" + target + ":")
+    except (OSError, subprocess.SubprocessError):
+        return None
+    return parse_prompt(provider, pane)

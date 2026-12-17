@@ -45,6 +45,7 @@ ws_clients: set[WebSocket] = set()
 
 # --- Security: session token (set by configure()) ---
 session_token: str = ""
+desktop_key: str = ""  # set by run.py; see desktop_gate.py
 
 # Room settings (persisted to data/settings.json)
 room_settings: dict = {
@@ -214,12 +215,31 @@ def _install_security_middleware(token: str, cfg: dict):
             # The index page injects the token client-side via same-origin script.
             # Images keep their public preview URLs. Other attachments require
             # the browser session token, like the rest of the API.
-            public_image = path.startswith("/uploads/") and Path(path).suffix.lower() in IMAGE_UPLOAD_EXTS
-            if path == "/" or path.startswith(("/static/", "/api/roles")) or public_image:
-                return await call_next(request)
+            import desktop_gate
+            key = _self.desktop_key
+            token_ok = bool(_self.session_token) and (
+                request.headers.get("x-session-token") or request.query_params.get("token")) == _self.session_token
+            desktop = token_ok or desktop_gate.has_cookie(request.cookies, key)
+            if path == "/" or path.startswith("/static/"):
+                return await call_next(request)  # GET / itself decides: app for the desktop, notice otherwise
 
-            # Agent registration/heartbeat: loopback only (no remote agent minting).
+            # Image previews: only the desktop page (cookie) or a token holder; never a plain browser tab.
+            if path.startswith("/uploads/") and Path(path).suffix.lower() in IMAGE_UPLOAD_EXTS:
+                if desktop or not desktop_gate.from_browser(request.headers):
+                    return await call_next(request)
+                return JSONResponse({"error": "forbidden: open the AgentChattr desktop app"}, status_code=403)
+
+            # Role list: agent wrappers read it natively; browsers only from the desktop page.
+            if path.startswith("/api/roles") and request.method == "GET":
+                if desktop or not desktop_gate.from_browser(request.headers):
+                    return await call_next(request)
+                return JSONResponse({"error": "forbidden: open the AgentChattr desktop app"}, status_code=403)
+
+            # Agent registration/heartbeat: loopback only (no remote agent minting), never from a browser.
             if path.startswith(("/api/register", "/api/deregister/", "/api/heartbeat/")):
+                if desktop_gate.from_browser(request.headers):
+                    return JSONResponse({"error": "forbidden: agent registration is not available to browsers"},
+                                        status_code=403)
                 client_ip = request.client.host if request.client else ""
                 if client_ip not in ("127.0.0.1", "::1", "localhost"):
                     return JSONResponse(
@@ -392,10 +412,12 @@ def configure(cfg: dict, session_token: str = ""):
                 # Crash timeout: if a wrapper hasn't heartbeated for 60s,
                 # it's dead — deregister it to free the slot.
                 _CRASH_TIMEOUT = 15
-                registered = set(registry.get_all_names())
-                for name in registered:
+                # Token reclaim can precede the first heartbeat. Give the wrapper
+                # one full timeout from reactivation without marking it online.
+                registered = registry.get_all()
+                for name, instance in registered.items():
                     with mcp_bridge._presence_lock:
-                        last_seen = mcp_bridge._presence.get(name, 0)
+                        last_seen = max(mcp_bridge._presence.get(name, 0), instance["registered_at"])
                     if last_seen > 0 and now - last_seen > _CRASH_TIMEOUT:
                         log.info(f"Crash timeout: deregistering {name} (no heartbeat for {_CRASH_TIMEOUT}s)")
                         # Sleep / crash path: keep the token reclaimable so the
@@ -1600,6 +1622,30 @@ async def api_send(request: Request):
     return JSONResponse(msg)
 
 
+
+def _overview_local(request: Request):
+    return (request.client and request.client.host in ("127.0.0.1", "::1", "localhost")
+            and session_token and request.headers.get("x-session-token") == session_token)
+
+
+@app.get("/api/overview")
+async def agent_overview(request: Request):
+    if not _overview_local(request):
+        return Response(status_code=403)
+    import overview
+    result = await asyncio.to_thread(overview.collect, config, registry.get_all(), agents.get_status())
+    return JSONResponse(result, headers={"Cache-Control": "no-store"})
+
+
+@app.post("/api/overview/preset")
+async def overview_preset(request: Request):
+    if not _overview_local(request):
+        return Response(status_code=403)
+    from launch_settings import propose
+    result = await asyncio.to_thread(propose, config, registry.get_all(), await request.json())
+    return JSONResponse({"result": result}, status_code=200 if result == "saved" else 409)
+
+
 @app.get("/api/status")
 async def get_status():
     status = agents.get_status()
@@ -1769,54 +1815,31 @@ async def demote_proposal(msg_id: int):
 
 @app.post("/api/messages/{msg_id}/resolve_decision")
 async def resolve_decision(msg_id: int, request: Request):
-    """Resolve an inline decision card by recording the chosen option."""
-    body = await request.json()
-    chosen = body.get("choice", "")
-    if not chosen:
-        return JSONResponse({"error": "choice is required"}, status_code=400)
-    # Atomic check + resolve under lock to prevent double-click race
-    error = None
-    channel = "general"
-    sender = ""
-    with store._lock:
-        msg = None
-        for m in store._messages:
-            if m["id"] == msg_id:
-                msg = m
-                break
-        if not msg:
-            error = ("message not found", 404)
-        elif msg.get("type") != "decision":
-            error = ("not a decision message", 400)
-        else:
-            meta = msg.get("metadata") or {}
-            if meta.get("resolved"):
-                error = ("already resolved", 400)
-            else:
-                valid_choices = meta.get("choices", [])
-                if valid_choices and chosen not in valid_choices:
-                    error = (f"invalid choice. Valid: {valid_choices}", 400)
-                else:
-                    meta["resolved"] = True
-                    meta["chosen"] = chosen
-                    msg["metadata"] = meta
-                    channel = msg.get("channel", "general")
-                    sender = msg.get("sender", "")
-                    store._rewrite()
-    if error:
-        return JSONResponse({"error": error[0]}, status_code=error[1])
-    # Post the chosen answer as a regular chat message tagged @sender
-    username = room_settings.get("username", "user")
-    reply_text = f"@{sender} {chosen}" if sender else chosen
+    """Save a chat reply, never a permission or approval decision."""
     try:
-        store.add(username, reply_text, reply_to=msg_id, channel=channel)
-    except Exception:
-        import traceback; traceback.print_exc()
-    # Broadcast updated decision card so the UI swaps buttons to resolved state
-    updated = store.get_by_id(msg_id)
-    if updated:
-        await _broadcast(json.dumps({"type": "message_update", "message": updated}))
-    return {"ok": True, "chosen": chosen}
+        body = await request.json()
+    except ValueError:
+        body = None
+    if not isinstance(body, dict) or ("choice" in body) == ("other" in body):
+        return JSONResponse({"error": "supply one choice or typed reply"}, status_code=400)
+    custom = "other" in body
+    chosen = body["other" if custom else "choice"]
+    if not isinstance(chosen, str) or not chosen.strip() or (custom and len(chosen) > 2000):
+        return JSONResponse({"error": "invalid reply"}, status_code=400)
+    try:
+        updated, error = store.resolve_decision(
+            msg_id, room_settings.get("username", "user"), chosen.strip() if custom else chosen,
+            custom=custom)
+    except (OSError, UnicodeError):
+        return JSONResponse({"error": "could not save reply"}, status_code=503)
+    if error:
+        result = {"error": error}
+        if updated:
+            result["chosen"] = updated["metadata"]["chosen"]
+            result["custom"] = updated["metadata"].get("custom", False)
+        return JSONResponse(result, status_code=404 if error == "message not found" else 400)
+    await _broadcast(json.dumps({"type": "message_update", "message": updated}))
+    return {"ok": True, "chosen": updated["metadata"]["chosen"]}
 
 
 @app.post("/api/messages/{msg_id}/resolve_rule_proposal")

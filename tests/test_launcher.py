@@ -1,0 +1,144 @@
+"""Launcher tests. No production room, network or graphical session required."""
+import os
+from pathlib import Path
+import plistlib
+import subprocess
+import sys
+import tempfile
+import threading
+import unittest
+from unittest.mock import Mock, patch
+
+import desktop as d
+import install_desktop as install
+
+
+class LauncherTests(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.root = Path(temp.name)
+        self.server = d.Server({"server": {"data_dir": str(self.root)}})
+        self.addCleanup(self.server.close)
+
+    def test_limits(self):
+        for bad in [{"server": {"host": "0.0.0.0"}}, {"server": {"host": "example.com"}},
+                    {"server": {"port": 8200}}, {"mcp": {"http_port": 0}},
+                    {"mcp": {"sse_port": 99999}}, {"server": {"port": True}}]:
+            with self.subTest(bad=bad), self.assertRaises(d.StartupError):
+                d.Server(bad)
+
+    def test_second_launch_before_ready_wakes_first_then_releases(self):
+        event = threading.Event()
+        with d.Instance(self.root) as first:
+            with d.Instance(self.root) as second:
+                self.assertIsNone(second)
+            first.listen(event.set)
+            self.assertTrue(event.wait(3))
+        with d.Instance(self.root) as new:
+            self.assertIsNotNone(new)
+
+    def test_crash_releases_lock(self):
+        cmd = [sys.executable, "-c",
+               "import desktop,os,sys,pathlib; lock=desktop.Instance(pathlib.Path(sys.argv[1]));"
+               "assert lock.__enter__(); os._exit(0)", str(self.root)]
+        subprocess.run(cmd, check=True, cwd=d.ROOT, timeout=10)
+        with d.Instance(self.root) as new:
+            self.assertIsNotNone(new)
+
+    @patch("desktop.http.client.HTTPConnection")
+    def test_no_redirect_or_wrong_application(self, connection):
+        response = connection.return_value.getresponse.return_value
+        response.headers.get_content_type.return_value = "text/html"
+        response.read.return_value = b'/static/core.js window.__SESSION_TOKEN__="' + b'a'*64 + b'"'
+        response.status = 302
+        self.assertFalse(d.is_chat(8300))
+        response.status = 200
+        self.assertTrue(d.is_chat(8300))
+        response.read.return_value = b"<html>Other app</html>"
+        self.assertFalse(d.is_chat(8300))
+        self.assertEqual(connection.return_value.close.call_count, 3)
+
+    @patch("desktop.subprocess.Popen")
+    def test_never_stops_attached_server(self, popen):
+        with patch("desktop.listening", return_value=True), patch("desktop.is_chat", return_value=True):
+            self.server.start()
+            self.server.close()
+        popen.assert_not_called()
+        self.assertIsNone(self.server.child)
+
+    @patch("desktop.subprocess.Popen")
+    def test_conflicts(self, popen):
+        for active in [{8300}, {8200}, {8201}, {8300, 8200}]:
+            with patch("desktop.listening", side_effect=active.__contains__), \
+                    patch("desktop.is_chat", return_value=len(active)>1), \
+                    self.assertRaises(d.StartupError):
+                self.server.start()
+        popen.assert_not_called()
+
+    @patch("desktop.listening", return_value=False)
+    @patch("desktop.subprocess.Popen")
+    def test_start_timeout_and_forced_cleanup(self, popen, _):
+        child = popen.return_value
+        child.poll.return_value = None
+        child.wait.side_effect = [subprocess.TimeoutExpired("child", 8), 0]
+        with self.assertRaises(d.StartupError):
+            self.server.start(timeout=0)
+        self.server.close()
+        self.server.close()
+        child.terminate.assert_called_once()
+        child.kill.assert_called_once()
+        self.assertEqual(popen.call_args.kwargs["stdout"], subprocess.DEVNULL)
+
+    @patch("desktop.listening", return_value=False)
+    @patch("desktop.subprocess.Popen")
+    def test_child_crash(self, popen, _):
+        popen.return_value.poll.return_value = 4
+        popen.return_value.returncode = 4
+        with self.assertRaisesRegex(d.StartupError, "code 4"):
+            self.server.start()
+        self.server.close()
+        popen.return_value.terminate.assert_not_called()
+
+    def test_ui_failure_unwinds_in_order(self):
+        seq = []
+        app = Mock()
+        app.stop.side_effect = lambda: seq.append("ui")
+        browser = Mock()
+        browser.start.side_effect = RuntimeError("GUI failed")
+        with patch.dict(sys.modules, {"webview": browser, "desktop_ui": Mock(build=Mock(return_value=app))}), \
+                patch.object(self.server, "start"), \
+                patch.object(self.server, "close", side_effect=lambda: seq.append("server")), \
+                self.assertRaisesRegex(RuntimeError, "GUI failed"):
+            d.launch(self.server)
+        self.assertFalse(app.owns_server)
+        self.assertEqual(seq, ["ui", "server"])
+        self.assertFalse(browser.start.call_args.kwargs["private_mode"])
+
+    def test_linux_entry(self):
+        with patch.dict(os.environ, XDG_DATA_HOME=str(self.root)), patch.object(sys, "platform", "linux"):
+            path = install.shortcut(self.root / "spaces 100% $var/python", services=True)
+        text = path.read_text()
+        self.assertIn("100%%", text)
+        self.assertIn("--user-services", text)
+        self.assertIn("Terminal=false", text)
+        with self.assertRaises(ValueError):
+            install.desktop_arg("bad\nname")
+
+    def test_mac_app(self):
+        with patch.object(Path, "home", return_value=self.root), patch.object(sys, "platform", "darwin"):
+            app = install.shortcut(self.root / "my app/python")
+        info = plistlib.loads((app / "Contents/Info.plist").read_bytes())
+        script = app / "Contents/MacOS" / info["CFBundleExecutable"]
+        self.assertIn("exec ", script.read_text())
+
+    def test_windows_shortcut_paths_are_data(self):
+        with patch.dict(os.environ, APPDATA=str(self.root)), patch.object(sys, "platform", "win32"), \
+                patch.object(install.subprocess, "run") as run:
+            install.shortcut(self.root / "space ' test/python.exe")
+        self.assertNotIn("space ' test", run.call_args.args[0][-1])
+        self.assertIn("pythonw.exe", run.call_args.kwargs["env"]["AC_EXE"])
+
+
+if __name__ == "__main__":
+    unittest.main()

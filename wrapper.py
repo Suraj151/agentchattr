@@ -472,12 +472,12 @@ def _report_rule_sync(server_port: int, agent_name: str, epoch: int, token: str 
 
 def _queue_watcher(get_identity_fn, inject_fn, *, is_multi_instance: bool = False, trigger_flag=None,
                    server_port: int = 8300, agent_name: str = "", get_token_fn=None,
-                   refresh_interval: int = 10):
+                   refresh_interval: int = 10, stop_event=None):
     """Poll queue file and inject an MCP read task when triggered."""
     first_mention = True
     last_rules_epoch = 0  # 0 = unknown/cold start — will inject on first trigger
     trigger_count = 0
-    while True:
+    while stop_event is None or not stop_event.is_set():
         try:
             _, queue_file = get_identity_fn()
             if queue_file.exists() and queue_file.stat().st_size > 0:
@@ -564,6 +564,8 @@ def _queue_watcher(get_identity_fn, inject_fn, *, is_multi_instance: bool = Fals
                     # Flatten to single line — multi-line text triggers paste
                     # detection in CLIs (Claude Code shows "[Pasted text +N]")
                     # which can break injection of long session prompts
+                    if stop_event is not None and stop_event.is_set():
+                        return
                     inject_fn(prompt.replace("\n", " "))
         except Exception:
             pass
@@ -576,6 +578,8 @@ def _queue_watcher(get_identity_fn, inject_fn, *, is_multi_instance: bool = Fals
 # ---------------------------------------------------------------------------
 
 def main():
+    from config_loader import desktop_tools
+    tool_paths = desktop_tools()
     import argparse
     import urllib.error
     import urllib.request
@@ -723,12 +727,15 @@ def main():
     strip_vars = {"CLAUDECODE"} | set(agent_cfg.get("strip_env", []))
     env = {k: v for k, v in os.environ.items() if k not in strip_vars}
 
-    resolved = shutil.which(command)
+    resolved = tool_paths.get(command) or shutil.which(command)
     if not resolved:
         print(f"  Error: '{command}' not found on PATH.")
         print("  Install it first, then try again.")
         sys.exit(1)
     command = resolved
+
+    from overview import launch_args as apply_overview_preset
+    extra = apply_overview_preset(data_dir, _provider_from_command(agent_cfg.get('command', agent)), extra)
 
     project_dir = (ROOT / cwd).resolve()
 
@@ -750,6 +757,8 @@ def main():
         project_dir=project_dir,
     )
 
+    from launch_settings import room_chat_args
+    launch_args.extend(room_chat_args(data_dir, project_dir, _provider_from_command(agent_cfg.get("command", agent))))
     print(f"  === {assigned_name.capitalize()} Chat Wrapper ===")
     if not needs_proxy:
         print(f"  MCP: direct connect ({inject_mode}) with bearer auth")
@@ -795,6 +804,7 @@ def main():
 
     threading.Thread(target=_heartbeat, daemon=True).start()
 
+    _watcher_stop = threading.Event()
     _watcher_inject_fn = None
     _watcher_thread = None
     _is_multi_instance = registration.get("slot", 1) > 1
@@ -809,22 +819,21 @@ def main():
             args=(get_identity, inject_fn),
             kwargs={"is_multi_instance": _is_multi_instance, "trigger_flag": _trigger_flag,
                     "server_port": server_port, "agent_name": assigned_name,
-                    "get_token_fn": get_token, "refresh_interval": _refresh_interval},
+                    "get_token_fn": get_token, "refresh_interval": _refresh_interval, "stop_event": _watcher_stop},
             daemon=True,
         )
         _watcher_thread.start()
 
     def _watcher_monitor():
         nonlocal _watcher_thread
-        while True:
-            time.sleep(5)
+        while not _watcher_stop.wait(5):
             if _watcher_thread and not _watcher_thread.is_alive() and _watcher_inject_fn:
                 _watcher_thread = threading.Thread(
                     target=_queue_watcher,
                     args=(get_identity, _watcher_inject_fn),
                     kwargs={"is_multi_instance": _is_multi_instance, "trigger_flag": _trigger_flag,
                             "server_port": server_port, "agent_name": assigned_name,
-                            "get_token_fn": get_token, "refresh_interval": _refresh_interval},
+                            "get_token_fn": get_token, "refresh_interval": _refresh_interval, "stop_event": _watcher_stop},
                     daemon=True,
                 )
                 _watcher_thread.start()
@@ -896,7 +905,7 @@ def main():
     run_kwargs = dict(
         command=command,
         extra_args=launch_args,
-        cwd=cwd,
+        cwd=str(project_dir),
         env=env,
         queue_file=queue_file,
         agent=agent,
@@ -916,6 +925,7 @@ def main():
     try:
         run_agent(**run_kwargs)
     finally:
+        _watcher_stop.set()
         try:
             current_name, _ = get_identity()
             current_token = get_token()

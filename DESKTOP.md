@@ -1,0 +1,62 @@
+# AgentChattr Desktop
+
+## Install once
+
+Use the [one-time setup in the README](README.md#1-install-once). It checks
+the agent and terminal tools before adding a shortcut and opening the app.
+Keep the extracted folder in a permanent location. Sign in through each
+provider's own terminal when prompted. Your logins are separate from setup.
+
+For an unattended check with dependencies present, add `--no-launch` to the
+Linux installer. It verifies the tools and creates the shortcut without starting
+the window. If tools are missing, run setup interactively to review installation.
+
+Setup downloads Qt WebEngine and the Python dependencies into `.tools/desktop-qt`. No administrator rights are needed for the app shortcut. This is a Python source distribution. Each OS installs its own runtime packages. The shortcuts reference the project folder. Rerun setup if you move it. To remove the app, delete the AgentChattr Desktop shortcut and the desktop environment. Preserve the data folder for your chat history.
+
+Linux needs a graphical desktop with Qt's platform libraries. On Ubuntu 22.04 check that `libxcb-cursor0`, `libxkbcommon-x11-0`, `libnss3` and `libasound2` are installed. On Ubuntu 24.04 the audio package is named `libasound2t64`. Avoid running as root. macOS and Linux agent wrappers also use tmux. The Windows wrappers use a console. Follow the README for CLI setup and the optional Ubuntu owner approval setup.
+
+## Daily use
+
+Open **AgentChattr Desktop**. The app checks for an existing local room. When no server is present it starts one, waits for chat and both MCP ports, and opens a window. Choose **Workspace → Start Codex** or **Workspace → Start Claude**. Check the project folder, model and permission preset. Confirm to launch the CLI in a new terminal. Keep that terminal open. Existing terminal launchers also work. Clicking the app icon again requests that the first window come forward.
+
+On Linux machines already configured with the trusted `~/.local/bin/agentchattr start` service helper, install with `--user-services` to start that machine's server, Claude and Codex on launch. Only use this option for the default room on the original installation. Normal installs do not invoke a service helper.
+
+- Closing the window hides it on systems with a working tray. Reopen it from the tray or the launcher. Without a tray, closing exits the desktop app.
+- Quit stops a server started directly by the desktop. A pre-existing or externally managed server remains running. Agent terminals have their own lifecycle. They need the server for chat.
+- The app stores UI preferences under the room's `.desktop/webview` directory. Approval pairing is session-scoped. Authenticate only after intentionally starting Pair. If pairing is unavailable, check the agent terminal. Desktop notifications do not grant permission.
+- Context usage refers to the current model window. The 5-hour and weekly limits refer to account windows when the CLI reports them. They may refresh at different times.
+
+Choose **View** to zoom in or out. Use Ctrl and plus or minus (⌘ on macOS), or Ctrl+0 to reset. The room remembers your zoom level.
+
+## Rooms and server controls
+
+**Use Running Room** opens the existing chat with a separate browser profile. It leaves both histories intact and disables agent launch from the other installation. **Start Separately** uses free ports for this launch. Desktop approvals use the default room on port 8300. **Retry** checks again. **Cancel** leaves the server alone.
+
+**Workspace → Server** shows the current port and who controls the server. Choose **Restart Server** to reconnect everyone or **Stop Server and Quit** to disconnect the room. Save drafts first. Both actions require confirmation and apply only to the desktop’s child process or the verified AgentChattr Linux user service. For an external server, use the application that started it. After a restart, pair again.
+
+## Private review
+
+When paired, new requests update the **Approvals** count without opening a window. Click **Approvals** to review them before they expire. For masked requests, **Review privately** opens a separate local window on the agent’s computer. The window shows the working folder and full command with line breaks. Choose **Original JSON** to inspect the exact request. Check the complete action before choosing **Allow once**. Closing the review denies the request. **Use terminal** returns the decision to the original CLI. If the hook cannot display a native window or the deadline expires, use the CLI. Pairing never grants permission for a command.
+
+If you close the paired window with a request waiting, open Approvals in the new window. A clean departure releases the window’s hold on waiting requests. If the app crashes or cannot report its exit, recovery becomes available after 30 seconds without a check-in. The Ubuntu prompt cooldown still applies. New requests fall back to the terminal while the owner is disconnected. Click Pair and confirm in Ubuntu. This revokes the old window’s access and shows requests that are still within their original deadlines. A window that resumes checking in during confirmation keeps its pending requests. If a request has expired, check the agent terminal.
+
+## Quick actions
+
+Choose **Workspace → Quick actions** or press **Ctrl+K** (**⌘K** on macOS). Filter by typing a word, then use the arrow keys and Enter. Escape closes the palette. Open Approvals for pending requests or Agent overview for status and settings. You can also open jobs or pinned tasks, start setting up a session, or choose a draft for a review, test run or handoff. A draft appends to the current message. Add the intended agent mention, check the channel and edit the request before sending it. The palette cannot approve requests or send messages.
+
+## Troubleshooting
+
+Run `.tools/desktop-qt/bin/python desktop.py --check` to check configuration and dependencies. On Windows use `.tools\desktop-qt\Scripts\python.exe desktop.py --check`. For startup errors run the same command without `--check` from a terminal. The lifecycle log under the room's `.desktop` directory records startup and exit codes. Avoid sharing raw server logs, which can contain credentials.
+
+If the server stops unexpectedly, quit and relaunch the desktop or restart your external server. If a port is busy, check for another instance before changing ports. The defaults are 8300 for chat and 8200 and 8201 for MCP. Keep the server on IPv4 loopback. For a separate room choose a fresh data directory, upload directory and three unused ports. Pass matching flags to agent wrappers.
+
+```sh
+.tools/desktop-qt/bin/python desktop.py --data-dir ./data/test-room --upload-dir ./uploads/test-room --port 18300 --mcp-http-port 18200 --mcp-sse-port 18201
+```
+
+Use the Python environment containing the desktop dependencies to run tests from the project root.
+
+```sh
+python -m unittest discover -s tests
+AGENTCHATTR_TEST_LOCAL_SERVER=1 python -m unittest discover -s tests -p 'test_launcher*.py'
+```

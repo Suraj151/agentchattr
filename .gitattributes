@@ -3,3 +3,6 @@
 
 # Force LF for Unix-specific Python wrapper
 wrapper_unix.py text eol=lf
+
+*.command text eol=lf
+*.bat text eol=crlf
