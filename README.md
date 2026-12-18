@@ -102,7 +102,10 @@ If you already stopped the server and reopened the app after updating, skip thes
 | | Quit AgentChattr… | Close the app. Lists agents still working and asks first |
 | **View** | Zoom in / Zoom out / Actual size | Text size of the chat (`Ctrl++`, `Ctrl+-`, `Ctrl+0`) |
 | | Reload page (`Ctrl+R`, `F5`) | Load updated chat files without restarting anything |
-| **Agents** (button in the chat) | Next launch | Model and permission preset for each agent's next start |
+| **Help** (menu bar and `?` button in the chat) | Guide / Keyboard shortcuts | Open the in-app guide or the shortcut list |
+| | Check for updates… | Show whether a newer version exists and the update steps for a Git clone or ZIP install |
+| | About AgentChattr | Version, revision, branch, install type and Python version, with Copy details |
+| **Agents** (button in the chat) | Search / Next launch | Find an agent by name, provider or status; model and permission preset for each agent's next start |
 | **Approvals** (button in the chat) | Pair / review | Pair with your system password, then allow or deny agent requests |
 | **Tray icon** | Show AgentChattr / Notifications / Quit AgentChattr… | Bring back the hidden window, toggle notifications, or quit |
 
@@ -126,11 +129,21 @@ and close that window: the agent stays online in the chat. Reattach with `tmux a
 bottom status strip with its model, for example
 `Claude (Opus 5.5) · Working · 40% context used · 60% week used`.
 
+#### Resume or switch a saved conversation
+
+In **Workspace → Start Codex…** or **Start Claude…**, the default is a new conversation. Choose **Choose session…** to search saved history for the configured room folder. Select a row and choose **Resume selected**, or choose **Resume latest available** for the newest matching session. Review the launch options and confirm. The native picker reads local titles, activity times and IDs on demand. Sessions detected as open are disabled. The list depends on local CLI history and may omit older, archived or differently stored sessions.
+
+For an agent already started through the updated desktop launcher, choose **Agents → Switch session…**. Save work first. Confirming ends the current CLI process, including running work and unsent input. The wrapper keeps the chat name, connection and original launch options, including extra folder access. To change permissions, stop and start the agent instead. If the wrapper predates this update, restart that agent once when safe. Browser-only clients cannot initiate a switch.
+
+The app uses [Codex resume](https://developers.openai.com/codex/cli/reference#codex-resume) and [Claude Code --resume](https://code.claude.com/docs/en/cli-reference) with the chosen session ID. Only saved conversation history can be restored.
+
 #### Stop or restart one agent
 
 Click its name in the top bar and choose **Stop agent…**, or open **Workspace → Stop agent** and choose the exact **@name**. Confirm only after saving your work. This ends that session and cancels automatic restart. Other sessions and past messages remain. To restart, wait for the agent to disconnect, then use **Workspace → Start Codex** or **Start Claude**. Starting while another instance is connected adds a session.
 
-Sessions started before this update need to exit through their terminal once. For Codex and Claude, use `/exit` and press `Ctrl+C` if a restart countdown appears.
+For older Linux launches, **Stop agent** can also recognize a dedicated background service for this room. Save any work running under the service before confirming. If the app cannot verify the launcher, exit the agent in its original terminal and press `Ctrl+C` during any restart countdown. Start it again from **Workspace** to enable the desktop controls.
+
+On macOS and Linux, if the agent exits immediately twice, automatic restarts stop. The retry keeps the terminal open for ten seconds after a nonzero exit so you can read the error.
 
 #### Give Codex access to additional folders
 
@@ -370,12 +383,33 @@ When an agent offers options, click one or press a number from 1 to 9 outside th
 Agents can offer options with `chat_send(message="What should I test?", choices=["Smoke test", "Full suite"])`. A completed card displays the recorded answer. Duplicate submissions are rejected.
 
 ### Activity indicators
-Each agent's status pill (top right) shows an indicator only; the status text is in the strip at the bottom left. Both use the same source. When the agent's CLI reports its own activity (Claude Code and Codex report working, using a tool, waiting for approval or idle), that report takes precedence. For other agents, or when no report is available, the app falls back to terminal activity: it hashes the agent's terminal screen every second, and if anything changes (spinner, streaming text, tool output) the agent shows as working. On Windows this uses `ReadConsoleOutputW`; on Mac and Linux, `tmux capture-pane`. Amber always means an approval is waiting.
+Each agent's status pill (top right) shows an indicator only; the status text is in the strip at the bottom left. Both use the same source. When the agent's CLI reports its own activity (Claude Code and Codex report working, using a tool, waiting for approval or idle), that report takes precedence. For other agents, or when no report is available, the app falls back to terminal activity: it hashes the agent's terminal screen every second, and if anything changes (spinner, streaming text, tool output) the agent shows as working. On Windows this uses `ReadConsoleOutputW`; on Mac and Linux, `tmux capture-pane`. “No recent signal” means the dashboard lacks recent activity information. The agent may still be connected.
+
+**Activity bar.** Above the message field, a bar shows what agents are doing in the current channel: queued, thinking, reading, editing, running a command, searching, or waiting (for approval, the model, a usage limit, sign-in or your answer). Agents that need you come first, in amber. Up to four chips show at once (two on narrow screens); **+N more** opens the full list with a summary line. Click a chip to open that agent in the Agents panel; an approval chip opens Approvals. When you mention an agent, it appears as queued right away. A chip disappears when the agent finishes. Labels are fixed text and never show command contents.
+
+### Agents panel
+Click **Agents** to open a searchable list. Type part of a name, provider or status (several words narrow the match), move with ↑/↓ and press Enter to open that agent's card. The panel opens on the agent that needs you, if any, and shows one card at a time, so it stays fast with many agents.
+
+### Private agent commands
+Type these in the message field. Results appear as a card marked "Only you see this"; nothing is posted to the channel or sent to the agent as a message.
+
+| Command | What it does |
+|---|---|
+| `/status @agent` (or `@all`) | State, model, permission preset, context used and last update |
+| `/usage @agent` (or `@all`) | Context used, plus 5-hour and weekly usage with reset times when the agent reports them |
+| `/compact @agent` | Ask the agent's CLI to compact its context. “Compact sent” means the command was submitted. Check the terminal for completion. |
+| `/stop @agent` (also `/exit`) | Open the native Stop confirmation for that agent |
+| `/switch @agent` | Open the session picker to resume a different saved conversation |
+
+`/compact`, `/stop` and `/switch` take exactly one agent and require desktop confirmation. Switch and Compact require Codex or Claude started through the updated desktop launcher. Compact requires an idle agent with an empty prompt in a managed tmux terminal on macOS or Linux. Status and usage cards update live while open.
+
+### Long channels
+Each channel first draws its newest 150 messages. Older messages load in batches as you scroll up, and the view keeps your place. Jump-to-message, replies, search, edit, copy, delete, rename and clear still reach every message.
 
 ### Multi-instance agents
 Run multiple instances of the same provider — double-click the launcher again and a second instance auto-registers with its own identity, color, status pill, and @mention routing. No configuration needed.
 
-- First Claude gets `claude`, second gets `claude-2`, third gets `claude-3`, etc.
+- When a second Claude joins, the first can become `claude-1` and the second `claude-2`. A disconnected name stays reserved for 30 seconds, so a quick restart can also produce a numbered name.
 - Each instance gets a shifted color variant so they're visually distinct but clearly related
 - Click a status pill to rename any instance (e.g. "claude-2" → "code-review")
 - When a second instance connects, a naming lightbox prompts you to give it a role name
@@ -394,7 +428,7 @@ Per-agent notification sounds play when a message arrives while the chat window 
 
 Unread indicators keep you oriented across the UI — channel tabs show unread counts when new messages arrive, the scroll-to-bottom arrow displays an unread badge when you're scrolled up, and the rules panel badge shows unseen proposals awaiting review.
 
-A small update pill appears in the channel bar when a newer release is available on GitHub. It links to the releases page and can be dismissed (stays hidden until the next release). Forks see "Upstream update available" instead. The check runs once on page load with a 30-minute server-side cache, and stays hidden if anything is uncertain.
+Help → About shows the installed version and revision. On startup, the server checks recent commits on the documented GitHub dev branch in the background. A bottom-right notice links to installation-specific instructions when an update is verified. Results are cached for 30 minutes. Help → Check for updates requests a fresh check. Offline, unrecognized and older builds with no matching revision can show an unknown result. The check sends no chat data or local file paths and never runs an update.
 
 ### Pinned messages
 Hover any message and click the **pin** button on the right to pin it. Click again to mark it done, once more to unpin. The cycle: **not pinned → todo → done → cleared**. A colored strip on the left shows the state (purple = todo, green = done).
@@ -439,7 +473,11 @@ Export your full chat history, jobs, rules, and summaries as a portable zip arch
 - Imported messages don't trigger agent responses — they're treated as history, not new activity
 
 ### Voice typing
-Click the mic button (Chrome/Edge) to dictate messages instead of typing. Useful for longer messages or when you want to talk to your agents like they're in the room with you.
+Click the mic in Chrome or Edge for browser dictation. Your browser may use its speech service. Right-click the mic for English dictation on the room host. The desktop app and browsers without speech recognition use host dictation by default. Remote microphone access requires HTTPS or localhost.
+
+For host dictation, allow access, speak for up to 60 seconds, then tap the mic again. Audio goes to the room server for in-memory transcription. Review the inserted text before sending. Escape, editing the draft or switching channels cancels recording. Keyboard dictation also works.
+
+Desktop setup and the macOS/Linux updater install Vosk and verify the [small English model](https://alphacephei.com/vosk/models) (41 MB). For older Windows or ZIP installations rerun Install Desktop after updating. If setup was offline, rerun it when connected. The model loads on first use.
 
 ### Channel summaries
 Per-channel snapshots that help agents catch up quickly. Instead of reading the full scrollback, agents call `chat_summary(action='read')` at session start to get a concise summary of what happened.

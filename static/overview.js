@@ -54,16 +54,70 @@
     const app = document.querySelector('#app');
     app?.append(strip);
     const names = document.querySelector('#ov-names');
-    function focusAgent(name) {
-        reveal();
-        refresh().then(() => {
-            for (const section of list.children) {
-                const chosen = section.dataset.agent === name;
-                section.classList.toggle('ov-chosen', chosen);
-                if (chosen) section.scrollIntoView({block:'nearest'});
-            }
-        });
+    // Quick settings for many agents: a searchable list, and only the selected agent's card is rendered.
+    const pick = document.querySelector('#ov-pick');
+    const search = document.querySelector('#ov-search');
+    const picklist = document.querySelector('#ov-picklist');
+    let selected = null;
+    let query = '';
+    const needsYou = a => !!(a.approval || a.model_choice || alerts[a.state]);
+    function matches(a) {
+        if (!query) return true;
+        const hay = [a.name, a.label, a.provider, a.role, a.model, stateText(a)].filter(Boolean).join(' ').toLowerCase();
+        return query.split(/\s+/).every(w => hay.includes(w));
     }
+    function chooseFrom(agents) {
+        const shown = agents.filter(matches);
+        if (!shown.some(a => a.name === selected))
+            selected = (shown.find(needsYou) || shown[0] || {}).name || null;
+        return shown;
+    }
+    function renderPicker(agents, shown) {
+        pick.hidden = agents.length < 2;
+        const items = shown.map(a => {
+            const item = el('button', null, 'ov-pickitem');
+            item.type = 'button';
+            item.id = 'ov-pick-' + a.name;
+            item.setAttribute('role', 'option');
+            item.setAttribute('aria-selected', String(a.name === selected));
+            item.dataset.agent = a.name;
+            item.dataset.state = needsYou(a) ? 'attention' : busy(a.state) ? 'working' : a.state;
+            item.tabIndex = -1;
+            item.append(el('span', null, 'ov-pickdot'), el('strong', a.label || a.name),
+                el('span', [a.provider, stateText(a)].filter(Boolean).join(' · ')));
+            item.onclick = () => { selected = a.name; rendered = ''; renderCards(); };
+            return item;
+        });
+        if (!items.length && agents.length) items.push(el('p', 'No agents match "' + search.value.trim() + '"', 'ov-empty'));
+        picklist.replaceChildren(...items);
+        if (selected) search.setAttribute('aria-activedescendant', 'ov-pick-' + selected);
+        else search.removeAttribute('aria-activedescendant');
+    }
+    search.addEventListener('input', () => { query = search.value.trim().toLowerCase(); rendered = ''; renderCards(); });
+    search.addEventListener('keydown', event => {
+        if (!latest || !['ArrowDown', 'ArrowUp', 'Enter'].includes(event.key)) return;
+        const shown = latest.filter(matches);
+        if (!shown.length) return;
+        event.preventDefault();
+        if (event.key === 'Enter') {
+            list.querySelector('.ov-agent button, .ov-agent select, .ov-agent summary')?.focus();
+            return;
+        }
+        const i = shown.findIndex(a => a.name === selected);
+        const next = event.key === 'ArrowDown' ? Math.min(shown.length - 1, i + 1) : Math.max(0, i - 1);
+        selected = shown[next].name;
+        rendered = '';
+        renderCards();
+        picklist.querySelector('[aria-selected="true"]')?.scrollIntoView({block: 'nearest'});
+    });
+    function focusAgent(name) {
+        selected = name;
+        query = search.value = '';
+        rendered = '';
+        reveal();
+        refresh();
+    }
+    window.AgentsPanel = { focus: focusAgent, refresh };
     const statusPills = document.getElementById('agent-status');
     let activity = new Map();
     function syncStatusPills() {
@@ -276,6 +330,32 @@
         const line = el('div', 'Current permissions', 'ov-line');
         line.append(el('strong', a.permissions || '—'));
         box.append(line);
+        if (['codex', 'claude'].includes(a.provider) && a.state !== 'offline' && window.pywebview?.api?.request_switch) {
+            const change = el('button', 'Switch session…', 'ov-switch');
+            change.type = 'button';
+            change.onclick = async event => {
+                if (!event.isTrusted) return;
+                try {
+                    if (await window.pywebview.api.request_switch(a.name)) return;
+                } catch { /* unavailable native bridge */ }
+                showToast('Session unavailable. Check the agent terminal.', 'error');
+            };
+            box.append(change);
+        }
+        if (a.state !== 'offline' && window.AgentCommands) {
+            for (const kind of ['compact', 'stop']) {
+                if (!window.pywebview?.api?.['request_' + kind]) continue;
+                if (kind === 'compact' && !['claude', 'codex'].includes(a.provider)) continue;
+                const button = el('button', kind === 'compact' ? 'Compact…' : 'Stop…', 'ov-switch');
+                button.type = 'button';
+                button.onclick = event => {
+                    if (!event.isTrusted) return;
+                    button.closest('dialog')?.close();
+                    window.AgentCommands.act(kind, a.name);
+                };
+                box.append(button);
+            }
+        }
         if (a.choices?.length) box.append(controls(a));
         const kids = a.children;
         const tree = el('details');
@@ -317,12 +397,14 @@
     function renderCards() {
         if (!latest) return;
         const agents = latest;
+        const shown = chooseFrom(agents);
         const key = JSON.stringify([agents, agents.map(a => [age(a.updated),
-            (a.children || []).map(c => age(c.updated))]), [...drafts], [...savedNotice]]);
+            (a.children || []).map(c => age(c.updated))]), [...drafts], [...savedNotice], selected, query]);
         note.textContent = agents.length ? (window.overviewPreview ? 'Live chat · Updated ' : 'Local sessions · Updated ') + received.toLocaleTimeString() : 'No agents registered';
         if (rendered === key) return;
+        renderPicker(agents, shown);
         const expanded = new Set(Array.from(list.querySelectorAll('details[open]'), d => d.dataset.agent));
-        const cards = agents.map(a => card(a, expanded));
+        const cards = shown.filter(a => a.name === selected).map(a => card(a, expanded));
         const editing = document.activeElement.closest('.ov-settings select')?.closest('.ov-agent');
         const i = editing ? cards.findIndex(c => c.dataset.agent === editing.dataset.agent) : -1;
         if (i < 0 || !cards[i].querySelector('.ov-settings')) {
@@ -577,6 +659,7 @@
             if (!res.ok) throw Error();
             const { agents } = await res.json();
             latest = agents;
+            document.dispatchEvent(new CustomEvent('agents-overview', {detail: agents}));
             received = new Date();
             // Ignore log timestamps, model lists and other details not shown in the strip.
             const key = JSON.stringify(agents.map(a => [
@@ -603,6 +686,9 @@
     }
 
     toggle.onclick = () => {
+        // Opening from the header shows whoever needs the user first; picking an agent keeps it selected.
+        selected = null;
+        rendered = '';
         reveal();
         refresh();
 

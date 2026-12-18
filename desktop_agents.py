@@ -162,13 +162,15 @@ def edit_folders(parent, current, project, room):
     return selection() if dialog.exec() else current
 
 
-def terminal(provider, project=None, additional=()):
+def terminal(provider, project=None, additional=(), session=None):
     if provider not in PROVIDERS:
         raise ValueError("Unknown agent")
     python = Path(sys.executable)
     if os.name == "nt":
         python = python.with_name("python.exe")
     cmd = [str(python), str(ROOT / "wrapper.py"), provider]
+    if provider in ("codex", "claude"):
+        cmd.extend(["--desktop-session", session or "new"])
     if project is not None or additional:
         if provider != "codex":
             raise ValueError("Folder selection is available only for Codex.")
@@ -241,13 +243,70 @@ class StopControl:
             self.path = None
 
 
+def _room_service(directory, name, expected):
+    """Identify a legacy Linux user service only for this room's sole matching agent."""
+    if sys.platform != "linux" or name not in ("claude", "codex"):
+        return None
+    rows = live_instances(directory)
+    row = rows.get(name, {})
+    if (row.get("base") != name or row.get("token") != expected
+            or sum(r.get("base") == name for r in rows.values()) != 1
+            or Path(directory).resolve() != ROOT / "data"):
+        return None
+    unit = f"agentchattr-{name}.service"
+    try:
+        result = subprocess.run(
+            ["systemctl", "--user", "show", unit,
+             "--property=MainPID,InvocationID,ControlGroup,ActiveState,WorkingDirectory,KillMode"],
+            check=True, capture_output=True, text=True, timeout=1)
+        props = dict(line.split("=", 1) for line in result.stdout.splitlines())
+        pid = int(props["MainPID"])
+        group = props["ControlGroup"]
+        if (pid < 2 or props["ActiveState"] != "active" or props["KillMode"] != "control-group"
+                or props["WorkingDirectory"] != str(ROOT) or not group.endswith("/" + unit)
+                or not re.fullmatch("[0-9a-f]{32}", props["InvocationID"])):
+            return None
+        proc = Path("/proc") / str(pid)
+        if proc.stat().st_uid != os.getuid() or (proc / "cwd").resolve() != ROOT:
+            return None
+        if "0::" + group not in (proc / "cgroup").read_text().splitlines():
+            return None
+        args = (proc / "cmdline").read_bytes().split(b"\0")
+        if (len(args) < 4 or args[1] not in (b"wrapper.py", os.fsencode(ROOT / "wrapper.py"))
+                or args[2] != name.encode() or b"--no-restart" not in args
+                or any(a.startswith((b"--data-dir", b"--port", b"--config")) for a in args)):
+            return None
+        return unit, props["InvocationID"], pid
+    except (KeyError, ValueError, OSError, subprocess.SubprocessError):
+        return None
+
+
+def _stop_room_service(directory, name, expected, confirm):
+    service = _room_service(directory, name, expected)
+    if not service:
+        return "No verified desktop or background service control. Exit the agent in its original terminal."
+    if not confirm():
+        return ""
+    if (_room_service(directory, name, expected) != service
+            or control_path(directory, expected).exists()):
+        return "The session changed during confirmation. No stop was sent."
+    try:
+        subprocess.run(["systemctl", "--user", "--no-block", "stop", service[0]],
+                       check=True, capture_output=True, timeout=2)
+    except (OSError, subprocess.SubprocessError):
+        return "Could not request a background service stop. Check the agent status before retrying."
+    return ""
+
+
 def request_stop(directory, name, expected, confirm):
     row = live_instances(directory).get(name)
     if not row or row["token"] != expected:
         return "This session changed. Reopen the agent menu."
     ready = control_path(directory, expected)
-    if not ready.is_file() or ready.is_symlink():
-        return "Stop is unavailable. For an older session, exit in its terminal and cancel any restart countdown."
+    if ready.is_symlink():
+        return "Invalid session control. No stop was sent."
+    if not ready.is_file():
+        return _stop_room_service(directory, name, expected, confirm)
     if not confirm():
         return ""
     if live_instances(directory).get(name, {}).get("token") != expected:
@@ -264,6 +323,49 @@ def add_stop_menu(menu, ui):
 
     class StopBridge(QtCore.QObject):
         requested = QtCore.Signal(str, str)
+        switching = QtCore.Signal(str, str)
+        compact = QtCore.Signal(str, str, object)
+
+        @QtCore.Slot(str, str, object)
+        def confirm_compact(self, name, expected, future):
+            from desktop_compact import idle
+            if getattr(self, "busy", False) or not idle(ui, name, expected):
+                future.set_result(False)
+                return
+            self.busy = True
+            try:
+                box = QtWidgets.QMessageBox(ui.window.native)
+                box.setTextFormat(QtCore.Qt.TextFormat.PlainText)
+                box.setWindowTitle("Compact conversation")
+                box.setText(f"Send /compact to @{name}?")
+                box.setInformativeText("The CLI summarizes older conversation context. Details may be lost. "
+                                       "Keep the terminal input empty until the request finishes.")
+                go = box.addButton("Compact", box.ButtonRole.AcceptRole)
+                cancel = box.addButton(box.StandardButton.Cancel)
+                box.setDefaultButton(cancel)
+                box.setEscapeButton(cancel)
+                box.exec()
+                future.set_result(box.clickedButton() is go)
+            finally:
+                self.busy = False
+
+        @QtCore.Slot(str, str)
+        def switch(self, name, expected):
+            from desktop_sessions import RestartAgentRequired, request_switch
+            if getattr(self, "busy", False):
+                return
+            self.busy = True
+            try:
+                row = live_instances(ui.data_dir).get(name, {})
+                if row.get("base") not in ("codex", "claude"):
+                    raise ValueError("This agent is unavailable.")
+                request_switch(ui.data_dir, name, row["base"], expected, ui)
+            except RestartAgentRequired as exc:
+                QtWidgets.QMessageBox.information(ui.window.native, "Switch session", str(exc))
+            except (OSError, ValueError, KeyError) as exc:
+                QtWidgets.QMessageBox.warning(ui.window.native, "Switch session", str(exc))
+            finally:
+                self.busy = False
 
         @QtCore.Slot(str, str)
         def review(self, name, expected):
@@ -275,7 +377,8 @@ def add_stop_menu(menu, ui):
                     box = QtWidgets.QMessageBox(ui.window.native)
                     box.setWindowTitle("Stop agent")
                     box.setTextFormat(QtCore.Qt.TextFormat.PlainText)
-                    box.setText(f"Stop @{name}?")
+                    legacy = not control_path(ui.data_dir, expected).is_file()
+                    box.setText(f"Stop the background service for @{name}?" if legacy else f"Stop @{name}?")
                     box.setInformativeText("This ends the selected session without restarting it. "
                                            "Work in progress may be lost. Chat history is kept.")
                     stop = box.addButton("Stop agent", box.ButtonRole.DestructiveRole)
@@ -292,6 +395,8 @@ def add_stop_menu(menu, ui):
 
     bridge = StopBridge(menu)
     bridge.requested.connect(bridge.review)
+    bridge.switching.connect(bridge.switch)
+    bridge.compact.connect(bridge.confirm_compact)
     ui.stop_bridge = bridge
     submenu = menu.addMenu("Stop agent")
     def refresh():
@@ -336,6 +441,8 @@ def add_agents(menu, ui):
                 ask_chat_access(parent)
             folder, preset, model = plan(provider, ui.data_dir, ui.server_url)
             writable = provider == "codex" and preset in ("workspace-write", "auto-review")
+            session = None
+            choose = None
             project = None
             additional = []
             box = QtWidgets.QMessageBox(parent)
@@ -350,6 +457,8 @@ def add_agents(menu, ui):
                 details += "\n\nReview folder trust, MCP and tool permissions in the Gemini terminal."
                 if preset == "auto_edit":
                     details += " Gemini can edit files without an individual confirmation."
+            if provider in ("claude", "codex"):
+                choose = box.addButton("Choose session…", QtWidgets.QMessageBox.ButtonRole.ActionRole)
             if duplicate:
                 details += "\n\nThis agent is already connected. This starts another instance. Existing sessions stay connected."
             if writable:
@@ -361,20 +470,29 @@ def add_agents(menu, ui):
                     details += " You review requests for additional access."
                 add = box.addButton("Add project folder…", QtWidgets.QMessageBox.ButtonRole.ActionRole)
                 extra = box.addButton("Additional folders…", QtWidgets.QMessageBox.ButtonRole.ActionRole)
-            box.setInformativeText(details)
+            box.setInformativeText(details + ("\n\nSession    New session" if choose else ""))
             start = box.addButton("Start another" if duplicate else "Start agent", QtWidgets.QMessageBox.ButtonRole.AcceptRole)
             cancel = box.addButton(QtWidgets.QMessageBox.StandardButton.Cancel)
             box.setDefaultButton(cancel)
             box.exec()
-            while writable and box.clickedButton() in (add, extra):
-                if box.clickedButton() is add:
+            while box.clickedButton() and ((choose and box.clickedButton() is choose)
+                                           or (writable and box.clickedButton() in (add, extra))):
+                if box.clickedButton() is choose:
+                    from desktop_sessions import pick
+                    selection = pick(parent, provider, folder)
+                    if selection is not None:
+                        session = selection or None
+                        start.setText("Resume session" if session else ("Start another" if duplicate else "Start agent"))
+                elif box.clickedButton() is add:
                     selected = QtWidgets.QFileDialog.getExistingDirectory(parent, "Choose a writable project folder")
                     if selected:
                         project = checked_folder(Path(selected).resolve())
                         add.setText("Change project folder…")
                 else:
                     additional = edit_folders(parent, additional, project, folder)
-                summary = [f"Writable project: {project}"] if project else []
+                summary = ["Session    " + (session or "New session")]
+                if project:
+                    summary.append(f"Writable project: {project}")
                 summary.extend(f"{'Read and write' if write else 'Existing read access'}: {path}"
                                for path, write in additional)
                 box.setInformativeText(details + ("\n\n" + "\n".join(summary) if summary else ""))
@@ -384,7 +502,10 @@ def add_agents(menu, ui):
                 return
             if plan(provider, ui.data_dir, ui.server_url) != (folder, preset, model):
                 raise ValueError("Agent settings changed. Review them before starting again.")
-            cmd, flags = terminal(provider, project, additional) if additional else terminal(provider, project)
+            if session:
+                cmd, flags = terminal(provider, project, additional, session=session)
+            else:
+                cmd, flags = terminal(provider, project, additional) if additional else terminal(provider, project)
             subprocess.Popen(cmd, cwd=ROOT, creationflags=flags)
         except (ValueError, OSError, KeyError) as exc:
             QtWidgets.QMessageBox.warning(parent, "Agent unavailable", str(exc))

@@ -24,6 +24,32 @@ class StopTests(unittest.TestCase):
         (self.root/"registry.json").write_text(json.dumps({"instances":rows}))
         return True
 
+    def test_background_service_confirmation(self):
+        from unittest.mock import patch
+        service = ("agentchattr-claude.service", "a"*32, 42)
+        for accepted, latest, sent in [(False, service, False), (True, None, False),
+                                       (True, (service[0], "b"*32, 43), False), (True, service, True)]:
+            with patch.object(agents, "_room_service", side_effect=[service, latest]), \
+                    patch.object(agents.subprocess, "run") as run:
+                result = agents._stop_room_service(self.root, "claude", "c"*32, lambda: accepted)
+                self.assertEqual(run.called, sent)
+                if sent:
+                    self.assertEqual(run.call_args.args[0], ["systemctl", "--user", "--no-block", "stop", service[0]])
+                    self.assertEqual(result, "")
+                elif accepted:
+                    self.assertIn("changed", result)
+
+    def test_no_service_probe_for_other_room_or_duplicate(self):
+        from unittest.mock import patch
+        row = dict(base="claude", token="c"*32)
+        with patch.object(agents.subprocess, "run") as run, patch.object(agents, "live_instances") as live:
+            live.return_value = {"claude": row}
+            self.assertIsNone(agents._room_service(self.root, "claude", row["token"]))
+            live.return_value["claude-2"] = row
+            self.assertIsNone(agents._room_service(agents.ROOT / "data", "claude", row["token"]))
+            self.assertIsNone(agents._room_service(agents.ROOT / "data", "server", row["token"]))
+            run.assert_not_called()
+
     def test_only_confirmed_target(self):
         for confirmed in (False, True):
             self.assertFalse(agents.request_stop(self.root, "codex-2", "b"*32, lambda: confirmed))

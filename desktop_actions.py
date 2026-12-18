@@ -252,6 +252,18 @@ def install(ui):
         except (ValueError, TypeError):
             scale(100)
         ui.view_menu = view
+        # Help: the same items as the page's Help menu (help.js); the page refuses while a dialog is open.
+        help_menu = parent.menuBar().addMenu("Help")
+        def page_help(call):
+            parent.webview.page().runJavaScript(
+                "(() => { if (document.querySelector('dialog[open]') || !window.HelpMenu) return false; "
+                + call + "; return true; })()")
+        help_menu.addAction("Guide").triggered.connect(lambda: page_help("typeof toggleHelp === 'function' && toggleHelp()"))
+        help_menu.addAction("Keyboard shortcuts").triggered.connect(lambda: page_help("window.SettingsDialog?.open('shortcuts')"))
+        help_menu.addSeparator()
+        help_menu.addAction("Check for updates…").triggered.connect(lambda: page_help("HelpMenu.openUpdate(true)"))
+        help_menu.addAction("About AgentChattr").triggered.connect(lambda: page_help("HelpMenu.openAbout()"))
+        ui.help_menu = help_menu
         ui.quick_actions = dialog
 
     QtCore.QTimer.singleShot(0, QtWidgets.QApplication.instance(), setup)

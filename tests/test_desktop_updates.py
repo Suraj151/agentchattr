@@ -1,0 +1,75 @@
+import unittest
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from unittest.mock import patch
+
+import desktop_updates as updates
+
+
+class UpdateTests(unittest.TestCase):
+    def setUp(self):
+        tmp = TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+        (self.root / "VERSION").write_text("0.6.0")
+        (self.root / "BUILD_COMMIT").write_text("a"*40)
+        for name, value in [("ROOT", self.root), ("_cache", None)]:
+            p = patch.object(updates, name, value)
+            p.start()
+            self.addCleanup(p.stop)
+        p = patch.object(updates, "_fetch", return_value=[
+            {"sha":"b"*40, "parents":[{"sha":"a"*40}], "commit":{"message":"Fix\nDetails"}}])
+        self.fetch = p.start()
+        self.addCleanup(p.stop)
+
+    def test_zip_same_version_new_commit(self):
+        data = updates.check()
+        self.assertTrue(data["available"])
+        self.assertEqual(data["notes"], "Fix")
+        self.assertTrue(data["url"].endswith("/dev.zip"))
+        self.assertIn("uploads/", " ".join(data["steps"]))
+
+    def test_current(self):
+        (self.root / "BUILD_COMMIT").write_text("b"*40)
+        self.assertEqual(updates.check()["state"], "current")
+
+    def test_unrelated_history(self):
+        (self.root / "BUILD_COMMIT").write_text("c"*40)
+        self.assertEqual(updates.check()["state"], "unknown")
+
+    def test_offline(self):
+        self.fetch.side_effect = OSError
+        self.assertTrue(updates.check()["error"])
+        self.assertFalse(updates.check()["available"])
+        self.fetch.assert_called_once()
+
+    def test_cache_and_manual_refresh(self):
+        with patch.object(updates.time, "monotonic", side_effect=[1, 30, 31]):
+            updates.check()
+            updates.check()
+            self.fetch.assert_called_once()
+            self.fetch.side_effect = ValueError
+            self.assertEqual(updates.check(True)["state"], "unknown")
+            self.assertEqual(self.fetch.call_count, 2)
+
+    def test_local_about_and_missing_revision(self):
+        (self.root / "BUILD_COMMIT").unlink()
+        self.assertEqual(updates.info()["current"], "0.6.0")
+        self.assertEqual(updates.check()["state"], "unknown")
+        self.fetch.assert_not_called()
+
+    def test_fork(self):
+        (self.root / ".git").mkdir()
+        with patch.object(updates, "_git", side_effect=["dev", "a"*40, "https://example.org/fork"]):
+            self.assertEqual(updates.check()["state"], "unknown")
+        self.fetch.assert_not_called()
+
+    def test_git_instructions(self):
+        (self.root / ".git").mkdir()
+        for system, expected in [("Windows", "git pull --ff-only"), ("Linux", "sh macos-linux/update.sh")]:
+            with patch.object(updates.platform, "system", return_value=system), patch.object(
+                    updates, "_git", side_effect=["dev", "a"*40, "git@github.com:Suraj151/agentchattr.git"]):
+                data = updates.check()
+                self.assertEqual(data["install"], "git")
+                self.assertIn(expected, " ".join(data["steps"]))
+                self.assertTrue(data["available"])

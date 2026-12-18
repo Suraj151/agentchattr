@@ -321,12 +321,20 @@ def exercise(ws, url):
         wait_for("!document.querySelector('#ov-pair').hidden && document.querySelector('#ov-pair').textContent.startsWith('Pair to enable')")
         Fixture.expired.clear()
         print("Top-bar pairing and expiry passed", width)
+        evaluate("window.pywebview={api:{request_switch:async name=>{window.switchTarget=name;return true}}}")
         evaluate("document.querySelector('#overview-toggle').click()")
         for _ in range(100):
             text = evaluate("document.querySelector('#agent-overview')?.innerText") or ""
             if "gpt-6" in text:
                 break
             time.sleep(.05)
+        wait_for("!!document.querySelector('.ov-switch')")
+        evaluate("document.querySelector('.ov-switch').click()")
+        assert not evaluate("window.switchTarget")
+        x,y = evaluate("(() => {const b=document.querySelector('.ov-switch'); b.scrollIntoView({block:'center'}); const r=b.getBoundingClientRect();return [r.left+r.width/2,r.top+r.height/2]})()")
+        for kind in ("mousePressed", "mouseReleased"):
+            call("Input.dispatchMouseEvent", type=kind, x=x, y=y, button="left", clickCount=1)
+        wait_for("window.switchTarget === 'codex'")
         evaluate("document.querySelector('#overview-list summary').click()")
         text = evaluate("document.querySelector('#agent-overview').innerText")
         for expected in ("Codex", "gpt-6", "Probe", "Week used", "40%", "Context used", "10%", "read-only"):
@@ -476,6 +484,11 @@ def exercise(ws, url):
         assert not evaluate("document.querySelector('#agent-overview').open")
         evaluate("document.querySelector('#overview-toggle').click()")
         wait_for("document.querySelector('#overview-list .ov-alert')?.textContent.includes('Claude test approval')")
+        # Only the selected agent's card is rendered: the header opens on the agent needing attention (Claude);
+        # pick the agent with settings to keep its dropdown focused while readings change.
+        assert evaluate("document.querySelectorAll('#overview-list .ov-agent').length") == 1
+        evaluate("document.querySelector('#ov-picklist .ov-pickitem:not([data-agent=claude])').click()")
+        wait_for("!!document.querySelector('#overview-list select')")
         evaluate("document.querySelector('#overview-list select').focus()")
         Fixture.claude.clear()
         Fixture.rotated.clear()

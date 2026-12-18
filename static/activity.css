@@ -1,0 +1,26 @@
+/* Agent activity bar above the composer (activity.js). Compact; never animates continuously (idle CPU). */
+#activity-bar { padding: 4px 12px 0; font-size: 12px; contain: content; }
+#activity-bar[hidden] { display: none; }
+.activity-row { display: flex; flex-wrap: nowrap; gap: 6px; align-items: center; overflow: hidden; }
+.activity-chip, .activity-more {
+    display: inline-flex; align-items: center; gap: 6px; min-width: 0; max-width: 100%;
+    padding: 3px 9px; border-radius: 999px; border: 1px solid var(--border-subtle);
+    background: var(--bg-elevated); color: var(--text-muted); font: inherit; cursor: default;
+}
+.activity-chip { flex: 0 1 auto; }
+.activity-chip.pinned { border-color: var(--border-strong); }
+.activity-chip.waiting { border-color: var(--warning); color: var(--warning); }
+.activity-chip { cursor: pointer; }
+.activity-more { flex: 0 0 auto; cursor: pointer; }
+.activity-more:hover, .activity-chip:hover { background: var(--accent-hover); }
+.activity-dot { width: 7px; height: 7px; border-radius: 50%; flex: 0 0 auto; opacity: .85; }
+.activity-name { font-weight: 600; color: var(--text); flex: 0 0 auto; }
+.activity-what { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+.activity-time { opacity: .7; font-variant-numeric: tabular-nums; flex: 0 0 auto; }
+.activity-summary { margin-top: 3px; opacity: .75; }
+.activity-list {
+    margin-top: 6px; display: flex; flex-direction: column; gap: 4px; align-items: flex-start;
+    max-height: 220px; overflow-y: auto; padding-right: 4px;
+}
+.activity-list .activity-chip { max-width: 100%; }
+@media (max-width: 599px) { #activity-bar { padding: 4px 8px 0; } .activity-time { display: none; } }

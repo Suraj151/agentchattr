@@ -208,6 +208,7 @@ def get_activity_checker(session_name, trigger_flag=None, *, provider=""):
     last_hash = [None]
 
     def check():
+        check.detail = None
         # External trigger: queue watcher injected a message
         if trigger_flag is not None and trigger_flag[0]:
             trigger_flag[0] = False
@@ -218,6 +219,8 @@ def get_activity_checker(session_name, trigger_flag=None, *, provider=""):
                 capture_output=True, timeout=2,
             )
             output = result.stdout
+            from channel_activity import terminal_detail
+            check.detail = terminal_detail(provider, output[-4000:].decode("utf-8", "replace"))
             if provider == "codex":
                 output = _without_codex_input_animation(output)
             h = hash(output)
@@ -339,7 +342,25 @@ def run_agent(
     identity = b""
     watching = False
 
+    import threading
+    input_lock = threading.Lock()
+
+    def compact():
+        from desktop_compact import compact_pane
+        if not input_lock.acquire(blocking=False):
+            return "busy"
+        try:
+            return compact_pane(identity, Path(command).stem.lower())
+        finally:
+            input_lock.release()
+
     def deliver(text):
+        with input_lock:
+            return deliver_locked(text)
+
+    deliver.compact = compact
+
+    def deliver_locked(text):
         target = identity
         if target and Path(command).stem.lower() == "codex":
             if not _wait_for_model_choice(target, lambda: identity != target):
@@ -351,13 +372,22 @@ def run_agent(
     print(f"  Detach: Ctrl+B, D  (agent keeps running)")
     print(f"  Reattach: tmux attach -t {session_name}\n")
 
+    rapid_exit = False
     while True:
         try:
+            started = time.monotonic()
+            launch = agent_cmd
+            if rapid_exit:
+                # Keep the real error visible in the retry pane without logging
+                # terminal output or redirecting the CLI's interactive stderr.
+                script = ('"$@" || { rc=$?; echo "Launch failed (exit $rc). '
+                          'See the error above. Closing in 10 seconds."; sleep 10; exit "$rc"; }')
+                launch = "sh -c " + shlex.quote(script) + " agent-retry " + agent_cmd
             # new-session fails atomically on a duplicate. Never remove a
             # session just because its name happens to match our registration.
             result = subprocess.run(
                 ["tmux", "new-session", "-d", "-P", "-F", _OWNER_FORMAT, "-s", session_name,
-                 "-c", abs_cwd, agent_cmd],
+                 "-c", abs_cwd, launch],
                 env=env, stdout=subprocess.PIPE,
             )
             if result.returncode != 0:
@@ -398,6 +428,11 @@ def run_agent(
                 break
 
             print(f"\n  {agent.capitalize()} exited.")
+            elapsed = time.monotonic() - started
+            if rapid_exit and elapsed < 20:  # Includes the 10-second diagnostic hold.
+                print("  Two quick exits. Automatic restart stopped. Check the CLI error above.")
+                break
+            rapid_exit = elapsed < 10
             print("  Restarting in 3s... (Ctrl+C to quit)")
             for _ in range(6):
                 time.sleep(.5)

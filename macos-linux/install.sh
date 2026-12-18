@@ -7,5 +7,6 @@ if [ ! -x .venv/bin/python ]; then
 fi
 if [ "${1:-}" != "--check" ] && [ "${1:-}" != "--uninstall" ]; then
     .venv/bin/python -m pip install -q -r requirements.txt
+    .venv/bin/python voice_engine.py || echo "Voice setup failed. Retry the installer when online." >&2
 fi
 exec .venv/bin/python -B desktop_setup.py "$@"

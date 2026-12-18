@@ -21,6 +21,7 @@ from jobs import JobStore
 from schedules import ScheduleStore, parse_schedule_spec
 from router import Router
 from agents import AgentTrigger
+from channel_activity import Activity
 from registry import RuntimeRegistry
 from session_store import SessionStore, validate_session_template
 from session_engine import SessionEngine
@@ -339,6 +340,10 @@ def configure(cfg: dict, session_token: str = ""):
         online_checker=lambda: set(registry.get_active_names()) if registry else set(),
     )
     agents = AgentTrigger(registry, data_dir=data_dir)
+    def queued(name, channel):
+        if _event_loop and not _event_loop.is_closed():
+            _event_loop.call_soon_threadsafe(_progress.queued, name, channel)
+    agents.on_queued = queued
 
     # Sessions
     ROOT = Path(__file__).parent
@@ -459,6 +464,8 @@ def configure(cfg: dict, session_token: str = ""):
                         asyncio.run_coroutine_threadsafe(broadcast_status(), _event_loop)
                 _known_online.clear()
                 _known_online.update(currently_online)
+                if _event_loop:
+                    _event_loop.call_soon_threadsafe(_progress.expire, set(currently_online))
             except Exception:
                 pass
 
@@ -472,32 +479,36 @@ def configure(cfg: dict, session_token: str = ""):
             try:
                 if not schedules:
                     continue
-                due = schedules.run_due()
-                for s in due:
-                    prompt = s.get("prompt", "")
-                    targets = s.get("targets", [])
-                    channel = s.get("channel", "general")
-                    if not prompt or not targets:
-                        schedules.mark_run(s["id"])
-                        continue
-                    sender = s.get("created_by", "user")
-                    mention_str = " ".join(f"@{t}" for t in targets)
-                    full_text = f"{mention_str} {prompt}" if mention_str else prompt
-                    # store.add triggers _handle_new_message via callback,
-                    # which routes @mentions to agents — no manual trigger needed.
-                    store.add(
-                        sender,
-                        full_text,
-                        channel=channel,
-                    )
-                    if s.get("one_shot"):
-                        schedules.delete(s["id"])
-                    else:
-                        schedules.mark_run(s["id"])
+                _dispatch_due(schedules, store)
             except Exception:
                 log.exception("schedule runner error")
 
     threading.Thread(target=_schedule_runner, daemon=True).start()
+
+
+def _dispatch_due(schedules, store):
+    due = schedules.run_due()
+    for s in due:
+        prompt = s.get("prompt", "")
+        targets = s.get("targets", [])
+        channel = s.get("channel", "general")
+        if not prompt or not targets:
+            schedules.mark_run(s["id"])
+            continue
+        sender = s.get("created_by", "user")
+        mention_str = " ".join(f"@{t}" for t in targets)
+        full_text = f"{mention_str} {prompt}" if mention_str else prompt
+        # store.add triggers _handle_new_message via callback,
+        # which routes @mentions to agents — no manual trigger needed.
+        store.add(
+            sender,
+            full_text,
+            channel=channel,
+        )
+        if s.get("one_shot"):
+            schedules.delete(s["id"])
+        else:
+            schedules.mark_run(s["id"])
 
 
 # --- Store → WebSocket bridge ---
@@ -670,6 +681,8 @@ async def _handle_new_message(msg: dict):
     known_agents.update(config.get("agents", {}).keys())
     _session_draft_re = _re.compile(r'```session\s*\n(.*?)\n```', _re.DOTALL)
     draft_match = _session_draft_re.search(text)
+    if sender in known_agents and msg_type in ("chat", "decision"):
+        _progress.finish(sender, channel)
     is_agent_session_draft = bool(draft_match and sender in known_agents)
     is_hidden_session_request = msg_type == "session_request"
 
@@ -863,6 +876,9 @@ async def _broadcast(raw_json: str):
         except Exception:
             dead.add(client)
     ws_clients.difference_update(dead)
+
+
+_progress = Activity(_broadcast)
 
 
 async def broadcast(msg: dict):
@@ -1143,6 +1159,7 @@ async def websocket_endpoint(websocket: WebSocket):
         await asyncio.sleep(0)
     await websocket.send_text(json.dumps({"type": "history_complete"}))
 
+    await websocket.send_text(_progress.snapshot())
     # Send status
     await broadcast_status()
 
@@ -1639,6 +1656,7 @@ async def agent_overview(request: Request):
         return Response(status_code=403)
     import overview
     result = await asyncio.to_thread(overview.collect, config, registry.get_all(), agents.get_status())
+    _progress.overview(result["agents"])
     return JSONResponse(result, headers={"Cache-Control": "no-store"})
 
 
@@ -2250,6 +2268,7 @@ async def deregister_agent(name: str, request: Request):
     result = registry.deregister(name)
     if result is None:
         return JSONResponse({"error": "not found"}, status_code=404)
+    _progress.finish(name)
     # Clean up runtime state (presence, activity, cursors, rename chains)
     import mcp_bridge
     mcp_bridge.purge_identity(name)
@@ -2331,6 +2350,8 @@ async def heartbeat(agent_name: str, request: Request):
             active_val = bool(body["active"])
             was_active = mcp_bridge._activity.get(current_name, False)
             mcp_bridge.set_active(current_name, active_val)
+            if auth_inst:
+                _progress.heartbeat(current_name, active_val, body.get("detail"))
             _activity_changed = was_active != active_val
     except Exception:
         pass  # No body = plain heartbeat
@@ -2605,114 +2626,23 @@ def _auto_cast(roles: list[str], online_agents: list[str], started_by: str) -> d
     return cast
 
 
-# --- Version check (GitHub release notifier) ---
-
-_version_cache: dict = {"data": None, "fetched_at": 0.0}
-_VERSION_CACHE_TTL = 1800  # 30 minutes
-
-
-def _read_local_version() -> str:
-    """Read version from VERSION file in project root."""
-    vfile = Path(__file__).parent / "VERSION"
-    try:
-        return vfile.read_text().strip()
-    except Exception:
-        return ""
+# Keep local About details independent of network availability.
+@app.post("/api/voice")
+async def voice_input(request: Request):
+    from voice_engine import recognize
+    return await recognize(request)
 
 
-def _detect_install_kind() -> str:
-    """Detect how this copy was installed: official_git, fork, or unknown."""
-    import subprocess
-    try:
-        result = subprocess.run(
-            ["git", "remote", "get-url", "origin"],
-            capture_output=True, text=True, timeout=5,
-            cwd=Path(__file__).parent,
-        )
-        url = result.stdout.strip().lower()
-        if "bcurts/agentchattr" in url:
-            return "official_git"
-        elif url:
-            return "fork"
-    except Exception:
-        pass
-    return "unknown"
-
-
-def _fetch_latest_release() -> dict | None:
-    """Fetch latest release from GitHub API, with 30-min cache."""
-    import time
-    import urllib.request
-
-    now = time.time()
-    if _version_cache["data"] and (now - _version_cache["fetched_at"]) < _VERSION_CACHE_TTL:
-        return _version_cache["data"]
-
-    try:
-        req = urllib.request.Request(
-            "https://api.github.com/repos/bcurts/agentchattr/releases/latest",
-            headers={"Accept": "application/vnd.github+json", "User-Agent": "agentchattr"},
-        )
-        with urllib.request.urlopen(req, timeout=10) as resp:
-            data = json.loads(resp.read())
-            result = {
-                "tag": data.get("tag_name", ""),
-                "url": data.get("html_url", ""),
-            }
-            _version_cache["data"] = result
-            _version_cache["fetched_at"] = now
-            return result
-    except Exception:
-        return _version_cache.get("data")
-
-
-def _compare_versions(current: str, latest_tag: str) -> str:
-    """Compare version strings. Returns 'behind', 'current', or 'unknown'."""
-    # Strip leading 'v' from tag
-    latest = latest_tag.lstrip("v")
-    if not current or not latest:
-        return "unknown"
-    try:
-        from packaging.version import Version
-        if Version(current) < Version(latest):
-            return "behind"
-        return "current"
-    except Exception:
-        return "unknown"
+@app.get("/api/app-info")
+async def app_info():
+    import desktop_updates
+    return JSONResponse(await asyncio.to_thread(desktop_updates.info))
 
 
 @app.get("/api/version_check")
-async def version_check():
-    """Check for newer releases on GitHub."""
-    current = _read_local_version()
-    loop = asyncio.get_event_loop()
-    release = await loop.run_in_executor(None, _fetch_latest_release)
-
-    if not release or not release.get("tag"):
-        return JSONResponse({"current": current, "latest": "", "state": "unknown", "url": ""})
-
-    latest_tag = release["tag"]
-    install_kind = _detect_install_kind()
-    comparison = _compare_versions(current, latest_tag)
-
-    if comparison == "behind":
-        if install_kind == "official_git":
-            state = "update_available"
-        elif install_kind == "fork":
-            state = "upstream_update"
-        else:
-            state = "unknown"
-    elif comparison == "current":
-        state = "current"
-    else:
-        state = "unknown"
-
-    return JSONResponse({
-        "current": current,
-        "latest": latest_tag,
-        "state": state,
-        "url": release.get("url", ""),
-    })
+async def version_check(refresh: bool = False):
+    import desktop_updates
+    return JSONResponse(await asyncio.to_thread(desktop_updates.check, refresh))
 
 
 @app.get("/uploads/{filename}")

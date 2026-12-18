@@ -24,15 +24,20 @@ def collect(cfg, instances, status):
         cli = provider(agent)
         cwd = (Path(__file__).parent / agent.get("cwd", ".")).resolve()
         sources[name] = (cli, cwd)
+    from collections import Counter
+    counts = Counter(src for n, src in sources.items() if status.get(n, {}).get("available"))
+    providers = Counter(cli for cli, _ in sources.values())
+    presets = {}
     for name, (cli, cwd) in sources.items():
         info = status.get(name, {})
         online = info.get("available", False)
         row = {}
         if cli in PRESETS:
-            row.update(provider=cli, **read(directory, cli))
+            if cli not in presets:
+                presets[cli] = read(directory, cli)
+            row.update(provider=cli, **presets[cli])
             # Ambiguous concurrent sessions must not be assigned to the wrong pill.
-            peers = sum(src == (cli, cwd) and bool(status.get(n, {}).get("available"))
-                        for n, src in sources.items())
+            peers = counts[cli, cwd]
             if online and peers == 1 and cli in ("claude", "codex"):
                 try:
                     if cli == "claude":
@@ -43,7 +48,7 @@ def collect(cfg, instances, status):
                 except (ImportError, OSError, ValueError, TypeError, KeyError, AttributeError):
                     row["state"] = "unknown"
             if online and cli in ("claude", "codex"):
-                single = sum(kind == cli for kind, _ in sources.values()) == 1
+                single = providers[cli] == 1
                 reason = approvals.pending(directory, name, cli, single=single)
                 if reason == approvals.LIMIT_NOTICE:
                     row["state"] = "limited"
@@ -65,6 +70,9 @@ def collect(cfg, instances, status):
             row["state"] = "offline"
         elif row.get("state", "unknown") == "unknown":
             row["state"] = "active" if info.get("busy") else "unknown"
+        registered = instances[name].get("registered_at")
+        if isinstance(registered, (float, int)):
+            row["registered_at"] = registered
         row.update(name=name, label=info.get("label") or name)
         entries.append(row)
     return {"agents": entries}

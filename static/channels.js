@@ -283,7 +283,10 @@ function _sidebarConfirmDelete(name, row, label) {
 // ---------------------------------------------------------------------------
 
 function switchChannel(name) {
+    window.HostVoice?.cancel();
+    if (typeof isListening !== 'undefined' && isListening) stopVoice();
     if (name === window.activeChannel) return;
+    window.Activity?.render();
     const prevChannel = window.activeChannel;
     // Save top-visible message ID for current channel
     const topId = _getTopVisibleMsgId();
@@ -294,6 +297,7 @@ function switchChannel(name) {
     window.channelUnread[name] = 0;
     localStorage.setItem('agentchattr-channel', name);
     filterMessagesByChannel();
+    window.fillVisibleHistory?.();
     renderChannelTabs();
     Store.set('activeChannel', name);
     document.querySelector('#channel-tabs .channel-tab.active')?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
@@ -302,6 +306,7 @@ function switchChannel(name) {
     if (savedId) {
         const el = document.querySelector(`.message[data-id="${savedId}"]`);
         if (el) {
+            window.revealMessage?.(el);
             el.scrollIntoView({ block: 'start' });
             if (typeof dayFloatRefresh === 'function') dayFloatRefresh();
             return;

@@ -207,7 +207,8 @@ def main():
         print(f"  Port {port} is not available: {exc}")
         sys.exit(1)
     desktop_gate.write_key(port, key=_app_module.desktop_key)
-    server = uvicorn.Server(uvicorn.Config(app, log_level="info", ws=ws_impl))
+    # No per-request access log: the page polls every few seconds; errors and startup lines are still logged.
+    server = uvicorn.Server(uvicorn.Config(app, log_level="info", access_log=False, ws=ws_impl))
     server.run(sockets=[sock])
 
 

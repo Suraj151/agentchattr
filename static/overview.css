@@ -139,3 +139,23 @@
 #pair-welcome button:disabled { opacity:.55; cursor:wait; }
 
 #pair-welcome #pair-close { float:right; padding:0 7px; font-size:21px; line-height:26px; }
+/* Agent quick settings: search + compact list; only the selected agent's card is rendered (scales to 50+). */
+.ov-pick { display: flex; flex-direction: column; gap: 8px; margin: 0 0 14px; }
+.ov-pick[hidden] { display: none; }
+#ov-search {
+    width: 100%; box-sizing: border-box; padding: 8px 10px; border-radius: 8px; font: inherit;
+    background: var(--bg-input); color: var(--text-on-accent); border: 1px solid var(--border-strong);
+}
+#ov-picklist { display: flex; flex-direction: column; gap: 2px; max-height: 168px; overflow-y: auto; contain: content; }
+#agent-overview .ov-pickitem {
+    display: grid; grid-template-columns: auto auto 1fr; gap: 8px; align-items: center; text-align: left;
+    padding: 5px 8px; border-radius: 7px; border-color: transparent; background: transparent; color: var(--text-muted);
+}
+#agent-overview .ov-pickitem[aria-selected="true"] { background: var(--accent-soft); border-color: var(--accent); }
+#agent-overview .ov-pickitem:hover { background: var(--accent-hover); }
+.ov-pickitem > span:last-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; opacity: .8; }
+.ov-pickdot { width: 8px; height: 8px; border-radius: 50%; background: var(--text); opacity: .5; }
+.ov-pickitem[data-state="working"] .ov-pickdot { background: var(--success); opacity: 1; }
+.ov-pickitem[data-state="attention"] .ov-pickdot { background: var(--warning); opacity: 1; }
+.ov-pickitem[data-state="offline"] .ov-pickdot { opacity: .2; }
+.ov-empty { margin: 4px 2px; font-size: 13px; }

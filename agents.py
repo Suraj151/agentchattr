@@ -9,6 +9,7 @@ log = logging.getLogger(__name__)
 
 class AgentTrigger:
     def __init__(self, registry, data_dir: str = "./data"):
+        self.on_queued = None
         self._registry = registry
         self._data_dir = Path(data_dir)
 
@@ -51,6 +52,8 @@ class AgentTrigger:
         with open(queue_file, "a", encoding="utf-8") as f:
             f.write(json.dumps(entry) + "\n")
 
+        if self.on_queued:
+            self.on_queued(agent_name, channel)
         log.info("Queued @%s trigger (ch=%s, job=%s): %s", agent_name, channel, job_id, message[:80])
 
     def trigger_sync(self, agent_name: str, message: str = "", channel: str = "general",
@@ -75,4 +78,6 @@ class AgentTrigger:
         with open(queue_file, "a", encoding="utf-8") as f:
             f.write(json.dumps(entry) + "\n")
 
+        if self.on_queued:
+            self.on_queued(agent_name, channel)
         log.info("Queued @%s trigger (ch=%s, job=%s): %s", agent_name, channel, job_id, message[:80])

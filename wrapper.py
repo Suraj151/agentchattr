@@ -596,6 +596,7 @@ def main():
 
     parser = argparse.ArgumentParser(description="Agent wrapper with chat auto-trigger")
     parser.add_argument("agent", choices=agent_names, help=f"Agent to wrap ({', '.join(agent_names)})")
+    parser.add_argument("--desktop-session", help="Desktop session UUID or new")
     parser.add_argument("--no-restart", action="store_true", help="Do not restart on exit")
     parser.add_argument("--label", type=str, default=None, help="Custom display label")
     # Per-project isolation flags (must match the server's flags so wrappers
@@ -756,6 +757,10 @@ def main():
         project_dir=project_dir,
     )
 
+    if _provider_from_command(agent_cfg.get("command", agent)) == "codex":
+        from desktop_deps import codex_extension_flags
+        launch_args[:0] = codex_extension_flags(command, launch_args)
+
     from launch_settings import room_chat_args
     launch_args.extend(room_chat_args(data_dir, project_dir, _provider_from_command(agent_cfg.get("command", agent))))
     print(f"  === {assigned_name.capitalize()} Chat Wrapper ===")
@@ -849,6 +854,7 @@ def main():
 
     def _activity_monitor():
         last_active = None
+        last_detail = None
         last_report_time = 0
         REPORT_INTERVAL = 3  # re-send state every 3s while active (keeps server lease fresh)
         while True:
@@ -857,12 +863,13 @@ def main():
                 continue
             try:
                 active = _activity_checker()
+                detail = getattr(_activity_checker, "detail", None)
                 now = time.time()
                 # Send on state change, periodically while active (refresh lease),
                 # or periodically while idle (keep presence alive)
                 IDLE_REPORT_INTERVAL = 8  # keep-alive while idle
                 should_send = (
-                    active != last_active
+                    active != last_active or detail != last_detail
                     or (active and now - last_report_time >= REPORT_INTERVAL)
                     or (not active and now - last_report_time >= IDLE_REPORT_INTERVAL)
                 )
@@ -870,7 +877,7 @@ def main():
                     current_name, _ = get_identity()
                     current_token = get_token()
                     url = f"http://127.0.0.1:{server_port}/api/heartbeat/{current_name}"
-                    body = json.dumps({"active": active}).encode()
+                    body = json.dumps({"active": active, "detail": detail}).encode()
                     req = urllib.request.Request(
                         url,
                         method="POST",
@@ -880,6 +887,7 @@ def main():
                     resp = urllib.request.urlopen(req, timeout=5)
                     resp_code = resp.getcode()
                     last_active = active
+                    last_detail = detail
                     last_report_time = now
             except Exception:
                 pass
@@ -925,7 +933,15 @@ def main():
         run_kwargs["session_name"] = unix_session_name
 
     try:
-        run_agent(**run_kwargs)
+        if args.desktop_session:
+            from desktop_sessions import run_managed
+            provider = _provider_from_command(agent_cfg.get("command", agent))
+            if provider not in ("codex", "claude"):
+                raise ValueError("Session selection requires Codex or Claude.")
+            initial = "" if args.desktop_session == "new" else args.desktop_session
+            run_managed(run_agent, run_kwargs, control, provider, project_dir, initial)
+        else:
+            run_agent(**run_kwargs)
     finally:
         control.close()
         _watcher_stop.set()

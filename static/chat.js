@@ -197,38 +197,8 @@ function getAvatarSvg(sender) {
 
 // --- Update check ---
 
-async function checkForUpdate() {
-    try {
-        const resp = await fetch('/api/version_check', {
-            headers: { 'X-Session-Token': SESSION_TOKEN },
-        });
-        if (!resp.ok) return;
-        const data = await resp.json();
-        const pill = document.getElementById('update-pill');
-        if (!pill) return;
-
-        const dismissed = localStorage.getItem('agentchattr-dismissed-version');
-        if (data.state === 'current' || data.state === 'unknown' || dismissed === data.latest) {
-            pill.classList.add('hidden');
-            return;
-        }
-
-        const label = data.state === 'upstream_update' ? 'Upstream update available' : 'Update available';
-        pill.href = data.url || 'https://github.com/bcurts/agentchattr/releases';
-        pill.innerHTML = `<span>${label}</span><button class="update-dismiss" onclick="dismissUpdate(event, '${data.latest}')" title="Dismiss">&times;</button>`;
-        pill.classList.remove('hidden');
-    } catch {
-        // Silent fail -- version check should never block the UI
-    }
-}
-
-function dismissUpdate(e, version) {
-    e.preventDefault();
-    e.stopPropagation();
-    localStorage.setItem('agentchattr-dismissed-version', version);
-    const pill = document.getElementById('update-pill');
-    if (pill) pill.classList.add('hidden');
-}
+// Updates: the Help menu checks in the background and shows a bottom-right notice (help.js).
+function checkForUpdate() { /* help.js schedules its own background check */ }
 
 // --- Init ---
 
@@ -453,11 +423,136 @@ function finishLiveDuringHistory() {
     liveDates = {};
 }
 
+// --- Older history parked out of rendering ---
+// Every row stays in the document, so lookups by id, updates, delete mode and copy work
+// as before. Rows older than the newest HISTORY_KEEP of the active channel wait inside
+// one hidden box: the browser skips style and layout for a display:none subtree, which
+// made dialog opening, channel switching and startup scale with the visible rows only.
+// Scrolling near the top, or jumping to a parked message, brings them back in order.
+const HISTORY_KEEP = 150;
+const HISTORY_REVEAL = 100;
+
+function olderHistoryBox() {
+    const box = document.getElementById('history-older');
+    return box && box.firstChild ? box : null;
+}
+
+function isActiveRow(el) {
+    return el.classList.contains('message') && (el.dataset.channel || 'general') === activeChannel;
+}
+
+// Start of the run that ends at `el`: take the day divider just above it along.
+function withDivider(el) {
+    const prev = el.previousElementSibling;
+    return prev && prev.classList.contains('date-divider') ? prev : el;
+}
+
+function parkOlderHistory() {
+    const container = document.getElementById('messages');
+    let kept = 0, cut = null;
+    for (let el = container.lastElementChild; el && el.id !== 'history-older'; el = el.previousElementSibling) {
+        if (isActiveRow(el) && ++kept >= HISTORY_KEEP) { cut = el; break; }
+    }
+    if (!cut) return;
+    cut = withDivider(cut);
+    let box = document.getElementById('history-older');
+    if (!box) {
+        box = document.createElement('div');
+        box.id = 'history-older';
+        box.hidden = true;
+        container.prepend(box);
+    }
+    if (cut.previousSibling === box) return;
+    const range = document.createRange();
+    range.setStartAfter(box);
+    range.setEndBefore(cut);
+    box.append(range.extractContents());
+}
+
+// Move the newest parked rows (from `start` to the end of the box) back above the view,
+// keeping what is on screen where it was.
+function revealOlderHistory(start) {
+    const box = olderHistoryBox();
+    if (!box) return false;
+    if (!start) {
+        let count = 0;
+        for (start = box.lastElementChild; start.previousElementSibling; start = start.previousElementSibling) {
+            if (isActiveRow(start) && ++count >= HISTORY_REVEAL) break;
+        }
+    }
+    start = withDivider(start);
+    const timeline = document.getElementById('timeline');
+    const anchor = box.nextElementSibling;
+    const before = anchor ? anchor.getBoundingClientRect().top : 0;
+    const range = document.createRange();
+    range.setStartBefore(start);
+    range.setEndAfter(box.lastChild);
+    const rows = range.extractContents();
+    // Channel switches only filter visible rows; match the active channel now.
+    for (const el of rows.children) el.style.display = (el.dataset.channel || 'general') === activeChannel ? '' : 'none';
+    box.after(rows);
+    if (anchor && !autoScroll) {
+        const shift = anchor.getBoundingClientRect().top - before;
+        if (shift) timeline.scrollTo({ top: timeline.scrollTop + shift, behavior: 'instant' });
+    }
+    return true;
+}
+
+// Show a parked message (and every newer one) so it can be scrolled to.
+function revealMessage(el) {
+    const box = olderHistoryBox();
+    if (!el || !box || !box.contains(el)) return;
+    while (el.parentElement !== box) el = el.parentElement;
+    // Bring some older rows too, so the jump does not land at the top edge, where
+    // revealing more would interrupt a smooth scroll.
+    for (let n = 0; el.previousElementSibling && n < HISTORY_REVEAL; ) {
+        el = el.previousElementSibling;
+        if (isActiveRow(el)) n++;
+    }
+    revealOlderHistory(el);
+}
+window.revealMessage = revealMessage;
+
+// After a channel switch: keep only the newest HISTORY_KEEP rows of the new channel
+// rendered, revealing parked ones if it has fewer on show.
+function fillVisibleHistory() {
+    if (historyLoading) return;
+    parkOlderHistory();
+    const container = document.getElementById('messages');
+    const hasActive = box => [...box.children].some(isActiveRow);
+    for (let guard = 0; guard < 1000; guard++) {
+        const box = olderHistoryBox();
+        if (!box || !hasActive(box)) return;
+        let shown = 0;
+        for (const el of container.children) if (isActiveRow(el) && ++shown >= HISTORY_KEEP) return;
+        revealOlderHistory();
+    }
+}
+window.fillVisibleHistory = fillVisibleHistory;
+
+let revealPending = false;
+function maybeRevealOnScroll(timeline) {
+    if (revealPending || timeline.scrollTop > timeline.clientHeight || !olderHistoryBox()) return;
+    revealPending = true;
+    requestAnimationFrame(() => {
+        revealPending = false;
+        if (timeline.scrollTop <= timeline.clientHeight) revealOlderHistory();
+    });
+}
+
+// Rows of the history batch being built (not yet in the document), for reply quotes.
+let historyBatchRows = null;
+
 function renderHistoryBatch() {
     historyScheduled = false;
     const fragment = document.createDocumentFragment();
-    for (const msg of pendingHistory.splice(0, 100)) {
-        appendMessage(msg, { history: true, container: fragment });
+    historyBatchRows = new Map();
+    try {
+        for (const msg of pendingHistory.splice(0, 100)) {
+            appendMessage(msg, { history: true, container: fragment });
+        }
+    } finally {
+        historyBatchRows = null;
     }
     const breadcrumbs = [...fragment.querySelectorAll('.job-breadcrumb')];
     const container = document.getElementById('messages');
@@ -476,6 +571,7 @@ function renderHistoryBatch() {
     } else if (historyReceived) {
         if (firstHistory) {
             firstHistory = false;
+            parkOlderHistory();
             container.classList.remove('loading-history');
         }
         historyLoading = false;
@@ -620,6 +716,8 @@ function handleServerEvent(event) {
         updateStatus(event.data);
     } else if (event.type === 'typing') {
         updateTyping(event.agent, event.active);
+    } else if (event.type === 'activity') {
+        window.Activity?.apply(event.data, event.snapshot === true);
     } else if (event.type === 'settings') {
         applySettings(event.data);
     } else if (event.type === 'delete') {
@@ -666,8 +764,7 @@ function handleServerEvent(event) {
             pendingChannelSwitch = event.new_name;
         }
         // Migrate data-channel on existing DOM elements
-        const container = document.getElementById('messages');
-        for (const el of container.children) {
+        for (const el of document.querySelectorAll('#messages > *, #history-older > *')) {
             if ((el.dataset.channel || 'general') === event.old_name) {
                 el.dataset.channel = event.new_name;
             }
@@ -714,9 +811,8 @@ function handleServerEvent(event) {
         const clearChannel = event.channel || null;
         if (clearChannel) {
             // Per-channel clear: remove only messages from that channel
-            const container = document.getElementById('messages');
             const toRemove = [];
-            for (const el of container.children) {
+            for (const el of document.querySelectorAll('#messages > *, #history-older > *')) {
                 const isDivider = el.classList.contains('date-divider');
                 if ((el.dataset.id || isDivider) && (el.dataset.channel || 'general') === clearChannel) {
                     toRemove.push(el);
@@ -1027,7 +1123,10 @@ function appendMessage(msg, options = {}) {
         // Reply quote (if this message is a reply)
         let replyHtml = '';
         if (msg.reply_to !== undefined && msg.reply_to !== null) {
-            const parentEl = document.querySelector(`.message[data-id="${msg.reply_to}"]`);
+            // By id: a hashed lookup. A `[data-id]` selector scanned the whole document for each
+            // reply (O(n^2) over history) and missed parents still in the unattached batch.
+            const parentEl = document.getElementById(`message-${msg.reply_to}`)
+                || historyBatchRows?.get(String(msg.reply_to));
             if (parentEl) {
                 const parentSender = parentEl.querySelector('.msg-sender')?.textContent || '?';
                 const parentText = parentEl.dataset.rawText || parentEl.querySelector('.msg-text')?.textContent || '';
@@ -1073,6 +1172,7 @@ function appendMessage(msg, options = {}) {
     }
 
     container.appendChild(el);
+    historyBatchRows?.set(el.dataset.id, el);
 
     // Collapse consecutive job_created messages into a group
     if (!options.history && msg.type === 'job_created' && window._collapseJobBreadcrumbs) {
@@ -1184,10 +1284,18 @@ function updateScrollAnchor() {
     repositionScrollAnchor();
 }
 
+// document.querySelector('footer') walks every chat row before reaching the footer;
+// this runs on each scroll event, so keep the element.
+let _footerEl = null;
+function footerEl() {
+    if (!_footerEl || !_footerEl.isConnected) _footerEl = document.querySelector('footer');
+    return _footerEl;
+}
+
 function repositionScrollAnchor() {
     const anchor = document.getElementById('scroll-anchor');
     if (!anchor) return;
-    const footer = document.querySelector('footer');
+    const footer = footerEl();
     if (footer) {
         anchor.style.bottom = (footer.offsetHeight + 12) + 'px';
     }
@@ -1860,8 +1968,8 @@ function showBubbleRolePicker(btn, agentName) {
 
         // Flip upward if picker would overflow below the footer/viewport
         const pickerRect = picker.getBoundingClientRect();
-        const footerEl = document.querySelector('footer');
-        const maxBottom = footerEl ? footerEl.getBoundingClientRect().top : window.innerHeight - 20;
+        const footer = footerEl();
+        const maxBottom = footer ? footer.getBoundingClientRect().top : window.innerHeight - 20;
         if (pickerRect.bottom > maxBottom) {
             picker.style.top = 'auto';
             picker.style.bottom = (bubbleRect.bottom - btnRect.top + 4) + 'px';
@@ -2328,6 +2436,11 @@ function showSlashHint(text) {
 }
 
 const SLASH_COMMANDS = [
+    { cmd: '/status', desc: 'Private agent status · @agent or @all', needsMention: true, broadcast: false },
+    { cmd: '/usage', desc: 'Private context and usage · @agent or @all', needsMention: true, broadcast: false },
+    { cmd: '/compact', desc: 'Compact context for one idle @agent', needsMention: true, broadcast: false },
+    { cmd: '/stop', desc: 'Review stopping one @agent (alias /exit)', needsMention: true, broadcast: false },
+    { cmd: '/switch', desc: 'Choose another session for one @agent', needsMention: true, broadcast: false },
     { cmd: '/artchallenge', desc: 'SVG art challenge — all agents create artwork (optional theme)', broadcast: true },
     { cmd: '/hatmaking', desc: 'All agents design a hat to wear on their avatar', broadcast: true },
     { cmd: '/roastreview', desc: 'Get all agents to review and roast each other\'s work', broadcast: true },
@@ -2564,10 +2677,21 @@ function setupInput() {
     });
 
     // Auto-resize + slash menu + mention menu + send button state
+    // Auto-resize. Collapsing to 'auto' to measure reflows the footer and the whole chat
+    // view on every keystroke; typing that only adds text and keeps the same scroll height
+    // cannot change the size, so skip the measurement then.
+    let fitLength = -1, fitScroll = -1, fitHeight = '';
+    function fitComposer() {
+        const grew = input.value.length >= fitLength;
+        fitLength = input.value.length;
+        if (grew && input.style.height === fitHeight && input.scrollHeight === fitScroll) return;
+        input.style.height = 'auto';
+        input.style.height = fitHeight = Math.min(input.scrollHeight, 120) + 'px';
+        fitScroll = input.scrollHeight;
+    }
     function onInputChange() {
         restartVoiceAfterEdit();
-        input.style.height = 'auto';
-        input.style.height = Math.min(input.scrollHeight, 120) + 'px';
+        fitComposer();
         updateSlashMenu(input.value);
         updateMentionMenu();
         updateSendButton();
@@ -2594,7 +2718,8 @@ function setupInput() {
 
 function updateSendButton() {
     const input = document.getElementById('input');
-    const group = document.querySelector('.send-group');
+    // Scoped by id: a bare class selector scanned the whole chat on every keystroke.
+    const group = document.querySelector('#input-row .send-group');
     if (!input || !group) return;
     const hasContent = input.value.trim().length > 0 || pendingAttachments.length > 0;
     group.classList.toggle('inactive', !hasContent || channelUploads > 0);
@@ -2602,6 +2727,10 @@ function updateSendButton() {
 }
 
 function sendMessage() {
+    if (window.HostVoice?.active()) {
+        HostVoice.status('Tap mic to finish dictation before sending, or Esc to discard.');
+        return;
+    }
     const input = document.getElementById('input');
     let text = input.value.trim();
 
@@ -2610,6 +2739,16 @@ function sendMessage() {
         document.getElementById('attachment-status').textContent = 'Reconnecting. Your message has not been sent.';
         return;
     }
+    if (/^\/(status|usage|compact|stop|exit|switch)\b/i.test(text)) {
+        if (pendingAttachments.length) return showSlashHint('Remove attachments before using a private command.');
+        if (!window.AgentCommands) return showSlashHint('Agent commands unavailable. Reload this window.');
+        if (window.AgentCommands.handle(text) === true) {
+            input.value = '';
+            input.dispatchEvent(new Event('input', { bubbles: true }));
+        }
+        return;
+    }
+    window.Activity?.noteMentions(text);
 
     // Prepend active mention toggles if the message doesn't already mention them
     // Skip for non-broadcast slash commands (e.g. /clear, /continue)
@@ -2788,6 +2927,7 @@ function setupScroll() {
         }
         updateScrollAnchor();
         dayFloatOnScroll();
+        maybeRevealOnScroll(timeline);
     });
 
     // Keep pinned to bottom when content changes (e.g. images load)
@@ -2923,7 +3063,13 @@ function cancelReply() {
 function scrollToMessage(msgId) {
     const el = document.querySelector(`.message[data-id="${msgId}"]`);
     if (!el) return;
-    el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    revealMessage(el);
+    // Long jumps go straight there (as scrollToBottom does): a smooth scroll over rows
+    // with estimated heights (content-visibility) can stop short of the target.
+    const timeline = document.getElementById('timeline');
+    const far = Math.abs(el.getBoundingClientRect().top - timeline.getBoundingClientRect().top) > 3 * timeline.clientHeight;
+    el.scrollIntoView({ behavior: far ? 'instant' : 'smooth', block: 'center' });
+    if (far) requestAnimationFrame(() => el.scrollIntoView({ behavior: 'instant', block: 'center' }));
     el.classList.add('highlight');
     setTimeout(() => el.classList.remove('highlight'), 1500);
 }
@@ -3094,9 +3240,9 @@ function showDeleteBar() {
 
 function updateDeleteBar() {
     const count = deleteSelected.size;
-    const span = document.querySelector('.delete-bar-count');
+    const span = document.querySelector('#delete-bar .delete-bar-count');
     if (span) span.textContent = count > 0 ? `${count} selected` : 'Select messages';
-    const btn = document.querySelector('.delete-bar-confirm');
+    const btn = document.querySelector('#delete-bar .delete-bar-confirm');
     if (btn) {
         btn.textContent = count > 0 ? `Delete (${count})` : 'Delete';
         btn.disabled = count === 0;
@@ -3307,14 +3453,15 @@ function focusComposerInput() {
     return input;
 }
 
-function toggleVoice() {
+function toggleVoice(host = false) {
+    if (window.HostVoice?.active()) return HostVoice.finish();
+    window.HostVoice?.status('');
     if (isListening) {
         stopVoice();
         return;
     }
-    if (!('webkitSpeechRecognition' in window) && !('SpeechRecognition' in window)) {
-        alert('Speech recognition not supported — use Chrome or Edge.');
-        return;
+    if (host || window.pywebview || !(window.SpeechRecognition || window.webkitSpeechRecognition)) {
+        return window.HostVoice?.start();
     }
     if (!focusComposerInput()) return;
 
@@ -3357,7 +3504,7 @@ function startVoiceRecognition() {
         const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
         const current = new SpeechRecognition();
         recognition = current;
-        current.lang = 'en-GB';
+        current.lang = /^en-/i.test(navigator.language) ? navigator.language : 'en-GB';
         current.continuous = true;
         current.interimResults = true;
 
@@ -3382,7 +3529,7 @@ function startVoiceRecognition() {
             if (e.error === 'not-allowed' || e.error === 'service-not-allowed') {
                 alert('Microphone access was blocked. Allow microphone access in Chrome and try again.');
             } else {
-                console.error('Speech error:', e.error);
+                window.HostVoice?.status('Browser speech failed. Right-click the mic for host dictation, or use keyboard dictation.');
             }
         };
 
@@ -3395,7 +3542,7 @@ function startVoiceRecognition() {
 
         current.start();
     } catch (e) {
-        console.error('Speech start failed:', e);
+        window.HostVoice?.status('Voice could not start. Check microphone access or right-click the mic for host dictation.');
         stopVoice();
     }
 }

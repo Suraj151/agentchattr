@@ -16,13 +16,14 @@ OUT_NAME = f"agentchattr-{VERSION}"
 
 # Files and dirs to include (relative to repo root)
 INCLUDE_FILES = [
-    "app.py", "archive.py", "desktop_gate.py",
+    "app.py", "desktop_updates.py", "voice_engine.py", "BUILD_COMMIT", "archive.py", "desktop_gate.py",
     "desktop.py", "desktop_rooms.py", "desktop_review.py", "desktop_ui.py", "desktop_actions.py", "desktop_agents.py", "desktop_deps.py", "desktop_first_run.py", "install_desktop.py", "requirements-desktop.txt", "DESKTOP.md",
+    "desktop_compact.py", "desktop_sessions.py", "codex_sessions.py", "claude_sessions.py", "desktop_sandbox.py",
     "approvals.py", "overview.py", "overview_preview.py", "launch_settings.py",
     "claude_launch.py", "claude_overview.py", "claude_permission_hook.py",
     "claude_telemetry_hook.py", "codex_overview.py", "desktop_setup.py",
     "owner_setup.py", "owner_panel.py", "org.agentchattr.pair.policy", "AGENT_OVERVIEW.md",
-    "agents.py",
+    "agents.py", "channel_activity.py",
     "config_loader.py",
     "jobs.py",
     "mcp_bridge.py",
@@ -79,6 +80,9 @@ def build():
             shutil.copytree(src, dest / d, ignore=shutil.ignore_patterns("__pycache__", "*.pyc", ".DS_Store"))
 
         out_path = ROOT / OUT_NAME
+        if (ROOT / ".git").exists():
+            revision = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=ROOT, text=True)
+            (dest / "BUILD_COMMIT").write_text(revision.strip() + "\n", encoding="ascii")
         shutil.make_archive(str(out_path), "zip", tmp, OUT_NAME)
 
     print(f"Built {out_path}.zip")

@@ -113,6 +113,8 @@ def main():
         if not cached:
             subprocess.run([str(python), "-m", "pip", "install", "-r", requirements],
                            check=True, cwd=ROOT)
+        if subprocess.run([str(python), str(ROOT / "voice_engine.py")], cwd=ROOT).returncode:
+            print("Browser dictation remains available in supported browsers.", file=sys.stderr)
     subprocess.run([str(python), str(ROOT / "desktop.py"), "--check"], check=True, cwd=ROOT)
     if not args.shortcut_only:
         if not args.no_launch and sys.platform.startswith("linux"):

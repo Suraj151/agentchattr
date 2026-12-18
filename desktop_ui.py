@@ -23,6 +23,7 @@ Security model
 from __future__ import annotations
 
 import json
+import os
 import re
 import threading
 import time
@@ -256,7 +257,40 @@ class DesktopApi:
                 "agents": [{"name": a.name, "label": a.label, "state": a.state, "model": a.model}
                            for a in snap.agents]}
 
+    def request_compact(self, name):
+        from concurrent.futures import Future, TimeoutError
+        from desktop_agents import control_path, live_instances
+        from desktop_compact import idle, submit
+        bridge = getattr(self._ui, "stop_bridge", None)
+        if (not self._trusted() or not isinstance(name, str) or not _NAME.fullmatch(name)
+                or os.name == "nt" or bridge is None or getattr(getattr(self._ui, "room_server", None), "guest", False)):
+            return "unavailable"
+        row = live_instances(self._ui.data_dir).get(name)
+        if not row or row.get("base") not in ("codex", "claude"):
+            return "unavailable"
+        token = row["token"]
+        if not idle(self._ui, name, token):
+            return "busy"
+        ticket = control_path(self._ui.data_dir, token).with_suffix(".sessions")
+        try:
+            if ticket.is_symlink() or not ticket.is_file():
+                return "unavailable"
+            nonce = ticket.read_text("ascii")
+            future = Future()
+            bridge.compact.emit(name, token, future)
+            if not future.result(timeout=90) or not self._trusted():
+                return "cancelled"
+            return submit(self._ui, name, token, ticket, nonce)
+        except (OSError, ValueError, TimeoutError):
+            return "unavailable"
+
+    def request_switch(self, name):
+        return self._request_agent(name, switch=True)
+
     def request_stop(self, name):
+        return self._request_agent(name, switch=False)
+
+    def _request_agent(self, name, *, switch):
         if not self._trusted() or not isinstance(name, str) or not _NAME.fullmatch(name):
             return False
         bridge = getattr(self._ui, "stop_bridge", None)
@@ -266,7 +300,12 @@ class DesktopApi:
         row = live_instances(self._ui.data_dir).get(name)
         if not row:
             return False
-        bridge.requested.emit(name, row["token"])
+        if switch:
+            if row.get("base") not in ("codex", "claude"):
+                return False
+            bridge.switching.emit(name, row["token"])
+        else:
+            bridge.requested.emit(name, row["token"])
         return True
 
     def notifications(self, on=None):

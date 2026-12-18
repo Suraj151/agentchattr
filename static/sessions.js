@@ -873,6 +873,7 @@ function highlightSessionOutput(messageId) {
 function scrollToSessionOutput(messageId) {
     const el = document.querySelector(`.message[data-id="${messageId}"]`);
     if (el) {
+        window.revealMessage?.(el);
         el.scrollIntoView({ behavior: 'smooth', block: 'center' });
         el.classList.add('session-output');
         el.classList.add('session-output-flash');

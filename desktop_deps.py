@@ -96,6 +96,27 @@ def _vscode_codex(home: Path | None = None) -> list[Path]:
     return sorted(hits, key=version, reverse=True)
 
 
+def codex_extension_flags(command, args):
+    """Handle standalone editor binaries and the legacy extension forwarding script."""
+    path = Path(command).resolve()
+    if "--no-daemon" in args:
+        return []
+    try:
+        extension = any(p.name.startswith("openai.chatgpt-") for p in path.parents)
+        if not extension:
+            if path.name != "codex" or path.stat().st_size > 8192:
+                return []
+            if b"openai.chatgpt-" not in path.read_bytes():
+                return []
+        help_text = subprocess.run([str(path), "--help"], stdin=subprocess.DEVNULL,
+                                   capture_output=True, timeout=5, check=True).stdout
+        if b"--no-daemon" in help_text.split():
+            return ["--no-daemon"]
+    except (OSError, subprocess.SubprocessError):
+        pass
+    return []
+
+
 def works(path: Path, name: str, run=subprocess.run) -> bool:
     """True only if the program starts and answers its version flag."""
     try:
