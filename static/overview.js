@@ -11,7 +11,9 @@
         approvalsToggle.hidden = true;
         return;
     }
-    const states = { approval: 'Approval in terminal',  working: 'Working', tool: 'Using a tool', idle: 'Ready', unknown: 'No recent signal',
+    const alerts = {limited: 'Usage limit reached', signin: 'Sign-in needed', billing: 'Billing problem',
+        failed: 'Turn failed', context_full: 'Context full', question: 'Answer in terminal'};
+    const states = { ...alerts, approval: 'Approval in terminal',  working: 'Working', tool: 'Using a tool', idle: 'Ready', unknown: 'No recent signal',
         offline: 'Offline', active: 'Working' };
     const labels = { 'auto-review':'Automatic review', 'workspace-write':'Workspace edits', default: 'Launcher defaults', 'read-only': 'Read only', plan: 'Plan mode', acceptEdits:'Accept edits', auto:'Auto', locked:'Read only · No escalation' };
     const headers = { 'X-Session-Token': window.__SESSION_TOKEN__ || '' };
@@ -21,6 +23,12 @@
         if (cls) item.className = cls;
         if (text != null) item.textContent = text;
         return item;
+    }
+    function stateText(a) {
+        if (a.model_choice) return 'Choose model in terminal';
+        if (a.state === 'limited' && a.limit_reset)
+            return 'Usage limit reached · Resets ' + new Date(a.limit_reset * 1000).toLocaleString();
+        return states[a.state] || 'Unknown';
     }
     function age(t) {
         if (!t) return '';
@@ -65,10 +73,11 @@
             const state = agent?.state;
             const waiting = !!agent?.approval || state === 'approval';
             pill.classList.toggle('ov-terminal', waiting);
+            pill.classList.toggle('ov-problem', !!alerts[state]);
             if (agent) {
                 pill.dataset.activity = waiting ? 'available' : busy(state) ? 'working' :
                     state === 'offline' ? 'offline' : 'available';
-                pill.dataset.activityLabel = waiting ? 'Approval needed' :
+                pill.dataset.activityLabel = agent.model_choice ? 'Model choice needed' : waiting ? 'Approval needed' :
                     state === 'unknown' ? 'No signal' : states[state] || 'Unknown';
             } else {
                 delete pill.dataset.activity;
@@ -82,7 +91,7 @@
         const lines = [], pills = [];
         for (const a of agents) {
             const count = (a.children || []).filter(c => busy(c.state)).length;
-            const work = a.state === 'tool' && a.tool ? 'Running ' + a.tool : states[a.state] || 'Unknown';
+            const work = a.state === 'tool' && a.tool ? 'Running ' + a.tool : stateText(a);
             const left = a.context_left ?? (a.capacity && Number.isFinite(a.tokens) ? 100 * (1 - a.tokens / a.capacity) : null);
             const pct = Number.isFinite(left) ? 100 - left : null;
             const parts = [work];
@@ -241,11 +250,17 @@
         const box = el('section', null, 'ov-agent');
         box.dataset.agent = a.name;
         const head = el('div', null, 'ov-line');
-        head.append(el('h3', a.label || a.name), el('b', states[a.state] || 'Unknown', a.approval ? 'ov-terminal' : busy(a.state) ? 'ov-live' : ''));
+        head.append(el('h3', a.label || a.name), el('b', stateText(a), a.approval ? 'ov-terminal' : busy(a.state) ? 'ov-live' : ''));
         box.append(head, el('small', ['@' + a.name, a.model, age(a.updated)].filter(Boolean).join(' · ')));
+        if (alerts[a.state]) {
+            const warning = el('div', stateText(a), 'ov-alert');
+            warning.append(el('p', a.state === 'question' ? 'An MCP server is waiting for an answer in the terminal.'
+                : 'Check the terminal for details before retrying.'));
+            box.append(warning);
+        }
         if (a.approval) {
             const callout = el('div', a.approval, 'ov-alert');
-            callout.append(el('p', 'Review the exact request in the ' + a.provider + ' terminal. This prompt needs a terminal response. For future requests, review the room’s PermissionRequest hook in /hooks.'));
+            if (!a.model_choice) callout.append(el('p', 'Review the exact request in the ' + a.provider + ' terminal. This prompt needs a terminal response. For future requests, review the room’s PermissionRequest hook in /hooks.'));
             box.append(callout);
         }
         const metrics = el('div', null, 'ov-metrics');
@@ -380,12 +395,18 @@
         const rows = agents.filter(a => a.approval).map(a => {
             const row = el('div', null, 'ov-term-item');
             row.append(el('strong', (a.label || a.name) + ' · Terminal response required'), el('p', a.approval),
-                       el('small', 'Open the ' + (a.label || a.provider || a.name) + ' terminal to review and answer this prompt. Pairing cannot move it back here.'));
+                       el('small', a.model_choice ? 'This choice stays in the terminal.' : 'Open the ' + (a.label || a.provider || a.name) + ' terminal to review and answer this prompt. Pairing cannot move it back here.'));
             return row;
         });
         terminalList.replaceChildren(...rows);
     }
     function announce(agents) {
+        for (const a of agents) {
+            if (alerts[a.state] && activity.get(a.name)?.state !== a.state && typeof showToast === 'function')
+                showToast((a.label || a.name) + ' · ' + stateText(a) + '. Check the terminal.', 'error');
+            if (a.model_choice && !activity.get(a.name)?.model_choice && typeof showToast === 'function')
+                showToast((a.label || a.name) + ' needs a model choice. Open its terminal.');
+        }
         activity = new Map(agents.map(a => [a.name, a]));
         terminalCount = agents.filter(a => a.approval).length;
         renderTerminalWaits(agents);
@@ -559,7 +580,7 @@
             received = new Date();
             // Ignore log timestamps, model lists and other details not shown in the strip.
             const key = JSON.stringify(agents.map(a => [
-                a.name, a.label, a.provider, a.state, a.approval, a.tool, a.model,
+                a.name, a.label, a.provider, a.state, a.approval, a.model_choice, a.limit_reset, a.tool, a.model,
                 a.context_left, a.capacity, a.tokens, a.session_left, a.weekly_left,
                 (a.children || []).filter(c => busy(c.state)).length
             ]));

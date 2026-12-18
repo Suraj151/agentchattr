@@ -300,10 +300,17 @@ def _telemetry(session_id: str, state: str, now: float) -> dict:
             if reset in out and now >= out[reset]:
                 out.pop(left, None)
                 out.pop(reset, None)
+    failure = data.get("failure")
+    if fresh("failed_at") and failure in ("limited", "signin", "billing", "failed"):
+        expired = any(data.get(left) == 0 and isinstance(data.get(reset), (int, float))
+                      and data[reset] <= now and data[reset] >= data["failed_at"]
+                      for left, reset in (("weekly_left", "reset"), ("session_left", "session_reset")))
+        if failure != "limited" or not expired:
+            out["state"] = failure
     # A permission wait only counts while the session is still busy.
     since = data.get("waiting_since")
-    if data.get("waiting") == "permission" and state in ("working", "tool") and isinstance(since, (int, float)):
-        out["waiting"] = "permission"
+    if data.get("waiting") in ("permission", "question") and state in ("working", "tool") and isinstance(since, (int, float)):
+        out["waiting"] = data["waiting"]
         out["waiting_since"] = int(since)
     return out
 

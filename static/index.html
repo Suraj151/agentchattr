@@ -4,11 +4,11 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>agentchattr</title>
-    <link rel="stylesheet" href="/static/style.css?v=260">
+    <link rel="stylesheet" href="/static/style.css?v=262">
     <link rel="stylesheet" href="/static/sessions.css?v=223">
     <link rel="stylesheet" href="/static/jobs.css?v=225">
     <link rel="icon" href="/static/favicon.ico">
-    <link rel="stylesheet" href="/static/overview.css?v=16">
+    <link rel="stylesheet" href="/static/overview.css?v=17">
     <link rel="stylesheet" href="/static/desktop.css?v=8">
     <link rel="stylesheet" href="/static/settings-dialog.css?v=1">
     <script src="/static/desktop.js?v=3"></script>
@@ -199,6 +199,7 @@
                         <span>Jobs</span>
                         <button class="jobs-create-btn" onclick="showCreateJob()" title="Create Job">+</button>
                     </div>
+                    <div id="jobs-guide">Use the buttons or drag a job onto a section heading. Drag within a section to reorder.</div>
                     <div id="jobs-list"></div>
                 </div>
                 <div id="jobs-conversation-view" class="hidden">
@@ -236,9 +237,10 @@
                 <div class="rules-header">
                     <span>Rules</span>
                     <span class="rules-counter" id="rules-counter"></span>
-                    <button class="rules-remind-btn" onclick="remindAgents()">Remind agents</button>
+                    <button class="rules-remind-btn" disabled aria-describedby="rules-guide" onclick="remindAgents()">Remind agents</button>
                     <button class="jobs-create-btn" onclick="showCreateRule()" title="Add Rule">+</button>
                 </div>
+                <div id="rules-guide" role="status"></div>
                 <div id="rules-list"></div>
             </aside>
         </div>
@@ -380,9 +382,9 @@
     <script src="/static/store.js?v=223"></script>
     <script src="/static/sessions.js?v=225"></script>
     <script src="/static/attachments.js?v=6"></script>
-    <script src="/static/jobs.js?v=227"></script>
+    <script src="/static/jobs.js?v=228"></script>
     <script src="/static/channels.js?v=226"></script>
-    <script src="/static/rules-panel.js?v=224"></script>
+    <script src="/static/rules-panel.js?v=225"></script>
     <script src="/static/chat.js?v=289"></script>
     <script src="/static/settings-dialog.js?v=2"></script>
     <dialog id="agent-overview" aria-labelledby="overview-title">
@@ -409,6 +411,6 @@
         <div id="ov-terminal-list"></div>
         <iframe id="ov-panel" title="Private owner decisions" hidden></iframe>
     </dialog>
-    <script src="/static/overview.js?v=36"></script>
+    <script src="/static/overview.js?v=38"></script>
 </body>
 </html>

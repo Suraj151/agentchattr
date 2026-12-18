@@ -45,10 +45,22 @@ def collect(cfg, instances, status):
             if online and cli in ("claude", "codex"):
                 single = sum(kind == cli for kind, _ in sources.values()) == 1
                 reason = approvals.pending(directory, name, cli, single=single)
+                if reason == approvals.LIMIT_NOTICE:
+                    row["state"] = "limited"
+                    reason = None
+                for left, reset in (("session_left", "session_reset"), ("weekly_left", "reset")):
+                    if row.get(left) == 0 and row.get("state") not in ("working", "tool", "signin", "billing"):
+                        row["state"] = "limited"
+                        if row.get(reset):
+                            row["limit_reset"] = max(row.get("limit_reset", 0), row[reset])
+                if row.get("waiting") == "question":
+                    row["state"] = "question"
                 if row.get("waiting") == "permission":
                     reason = reason or "Claude Code is waiting for permission."
                 if reason:
                     row.update(approval=reason, state="approval")
+                    if cli == "codex" and reason == approvals.MODEL_CHOICE:
+                        row["model_choice"] = True
         if not online:
             row["state"] = "offline"
         elif row.get("state", "unknown") == "unknown":

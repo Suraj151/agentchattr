@@ -121,14 +121,27 @@ def statusline_fields(data: dict) -> dict:
 
 def hook_fields(data: dict, now: float) -> dict | None:
     event = data.get("hook_event_name")
+    if event == "StopFailure":
+        # Never persist raw error details, response text or unrecognized values.
+        kind = data.get("error")
+        state = {"rate_limit": "limited", "usage_limit": "limited",
+                 "authentication_failed": "signin", "billing_error": "billing"}.get(
+                     kind if isinstance(kind, str) else "", "failed")
+        return {"failure": state, "failed_at": int(now), "waiting": None, "waiting_since": None}
     if event == "Notification":
+        if data.get("notification_type") == "elicitation_dialog":
+            return {"waiting": "question", "waiting_since": int(now)}
+        if data.get("notification_type") == "auth_success":
+            return {"failure": None, "failed_at": None}
         if data.get("notification_type") == "permission_prompt":
             return {"waiting": "permission", "waiting_since": int(now)}
         return None
     if event == "PreToolUse":
         tool = data.get("tool_name")
         return {"last_tool": tool if isinstance(tool, str) and _NAME.fullmatch(tool) else None}
-    if event in ("PostToolUse", "PostToolUseFailure", "UserPromptSubmit", "Stop", "SubagentStop"):
+    if event in ("UserPromptSubmit", "Stop"):
+        return {"waiting": None, "waiting_since": None, "failure": None, "failed_at": None}
+    if event in ("PostToolUse", "PostToolUseFailure", "SubagentStop"):
         return {"waiting": None, "waiting_since": None}
     return None
 

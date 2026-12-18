@@ -115,6 +115,13 @@ def main():
                            check=True, cwd=ROOT)
     subprocess.run([str(python), str(ROOT / "desktop.py"), "--check"], check=True, cwd=ROOT)
     if not args.shortcut_only:
+        if not args.no_launch and sys.platform.startswith("linux"):
+            from desktop_setup import refresh_alerts
+            try:
+                if refresh_alerts():
+                    print("Updated Claude alerts in the enrolled room. Restart Claude when ready.")
+            except (OSError, ValueError, KeyError, TypeError, AttributeError) as exc:
+                print("Could not refresh Claude alerts:", exc, file=sys.stderr)
         setup = [str(python), str(ROOT / "desktop_first_run.py")]
         if args.no_launch:
             setup.append("--no-launch")

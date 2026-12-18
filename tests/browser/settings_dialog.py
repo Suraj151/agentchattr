@@ -127,6 +127,59 @@ def exercise(ws, url):
         key(',', 'Comma', 188, 2)
         wait("document.querySelector('#settings-dialog').open")
         js("SettingsDialog.close()")
+        # Rule activation must work without dragging, including on a narrow screen.
+        js("deliver({type:'rules',data:[{id:42,text:'Review changes',status:'draft'}]})")
+        js("document.querySelector('#rules-toggle').click()")
+        wait("document.querySelector('.rule-controls button')?.getClientRects().length > 0")
+        assert js("document.querySelector('.rules-remind-btn').disabled")
+        assert js("document.querySelector('.rule-controls button').textContent") == 'Activate'
+        js("document.querySelector('.rule-controls button').click()")
+        assert js("sent.at(-1)") == dict(type='rule_activate', id=42)
+        assert not js("!!document.querySelector('.rule-edit-area')")
+        js("document.querySelector('.rule-controls button:nth-child(2)').click()")
+        assert js("sent.at(-1)") == dict(type='rule_deactivate', id=42)
+        js("deliver({type:'rule',action:'activate',data:{id:42,text:'Review changes',status:'active'}})")
+        assert not js("document.querySelector('.rules-remind-btn').disabled")
+        assert js("document.querySelector('#rules-counter').textContent") == '1 active'
+        js("document.querySelector('.rule-controls button').click()")
+        assert js("sent.at(-1)") == dict(type='rule_make_draft', id=42)
+        js("document.querySelector('.rule-controls button:nth-child(2)').click()")
+        assert js("sent.at(-1)") == dict(type='rule_deactivate', id=42)
+        js("deliver({type:'rule',action:'deactivate',data:{id:42,text:'Review changes',status:'archived'}})")
+        js("document.querySelector('.rules-group-header.archived').click()")
+        wait("document.querySelector('.rule-controls button').getBoundingClientRect().height > 0")
+        assert js("document.querySelector('.rule-controls button').textContent") == 'Reactivate'
+        js("document.querySelector('.rule-controls button').click()")
+        assert js("sent.at(-1)") == dict(type='rule_activate', id=42)
+        js("document.querySelector('.rule-controls button:nth-child(2)').click()")
+        assert js("sent.at(-1)") == dict(type='rule_make_draft', id=42)
+        js("deliver({type:'rule',action:'edit',data:{id:42,text:'Review changes',status:'draft'}})")
+        assert js("document.querySelector('.rule-controls button').textContent") == 'Activate'
+        assert js("Array.from(document.querySelectorAll('.rule-controls')).every(r=>r.scrollWidth<=r.clientWidth)")
+        # Job status buttons should persist all six moves without opening the thread.
+        js("document.querySelector('#rules-toggle').click()")
+        js("""window.jobRequests = [];
+            const originalFetch = window.fetch;
+            window.fetch = async (url, opts) => {
+                if (url !== '/api/jobs/77' || opts?.method !== 'PATCH') return originalFetch(url, opts);
+                const {status} = JSON.parse(opts.body);
+                jobRequests.push(status);
+                return window.failMove ? new Response('', {status:409})
+                    : Response.json({id:77,status,updated_at:jobRequests.length,sort_order:1});
+            };
+            deliver({type:'jobs',data:[{id:77,status:'open',title:'Test job',messages:[]}]});
+            document.querySelector('#jobs-toggle').click()""")
+        for status in ('done', 'archived', 'open', 'archived', 'done', 'open'):
+            button = f".job-controls button[data-status={status}]"
+            wait(visible + "('" + button + "')")
+            assert js("document.querySelector('.job-controls').scrollWidth <= document.querySelector('.job-controls').clientWidth")
+            js(f"document.querySelector('{button}').click()")
+            wait(f"!!document.querySelector('.job-status-dot.{status}')")
+            assert js("jobRequests.at(-1)") == status
+            assert js("document.querySelector('#jobs-conversation-view').classList.contains('hidden')")
+        js("window.failMove=true; document.querySelector('.job-controls button').click()")
+        wait("!!document.querySelector('.toast--error')")
+        assert js("!!document.querySelector('.job-status-dot.open')")
         assert not js("window.testErrors.length"), js("window.testErrors")
         print(f"Settings dialog passed at {width}x{height}", flush=True)
 

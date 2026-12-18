@@ -69,6 +69,16 @@ class HookTests(unittest.TestCase):
         self.run_main(["hook"], {"session_id": "../x", "hook_event_name": "Notification", "notification_type": "permission_prompt"})
         self.assertEqual(list(Path(self.tmp.name).iterdir()), [])
 
+    def test_failure_categories(self):
+        for code, label in (("rate_limit","limited"), ("authentication_failed","signin"),
+                            ("billing_error","billing"), (SECRET,"failed")):
+            self.run_main(["hook"], {"session_id": SID, "hook_event_name": "StopFailure",
+                                      "error": code, "error_details": SECRET})
+            self.assertEqual(self.state()["failure"], label)
+            self.assertNotIn(SECRET, json.dumps(self.state()))
+            self.run_main(["hook"], {"session_id": SID, "hook_event_name": "UserPromptSubmit"})
+            self.assertNotIn("failure", self.state())
+
     def test_hook_never_prints(self):
         self.assertEqual(self.run_main(["hook"], {"session_id": SID, "hook_event_name": "Stop"}), b"")
 

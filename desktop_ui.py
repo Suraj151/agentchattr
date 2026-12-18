@@ -36,7 +36,10 @@ POLL_SECONDS = 3.0
 TITLE = "AgentChattr"
 _TOKEN = re.compile(r'__SESSION_TOKEN__\s*=\s*"([0-9a-f]{16,128})"')
 _NAME = re.compile(r"[A-Za-z0-9_.-]{1,64}")
-_STATES = {"working", "active", "tool", "busy", "idle", "approval", "offline", "unknown", "thinking", "waiting"}
+_ALERTS = {"limited": "Usage limit reached", "signin": "Sign-in needed",
+           "billing": "Billing problem", "failed": "Turn failed", "context_full": "Context full",
+           "question": "Terminal question"}
+_STATES = set(_ALERTS) | {"working", "active", "tool", "busy", "idle", "approval", "offline", "unknown", "thinking", "waiting"}
 
 
 # Only the text label (Qt names it "qt_msgbox_label"); the icon label keeps its own size.
@@ -84,10 +87,12 @@ class Agent:
     label: str
     state: str
     model: str = ""
+    model_choice: bool = False
 
     def line(self) -> str:
         model = f" ({self.model})" if self.model else ""
-        return f"{self.label}{model}: {self.state}"
+        state = "model choice needed" if self.model_choice else _ALERTS.get(self.state, self.state)
+        return f"{self.label}{model}: {state}"
 
 
 @dataclass
@@ -101,7 +106,7 @@ class Snapshot:
 
     @property
     def active(self) -> list[Agent]:
-        return [a for a in self.agents if a.state not in ("offline", "idle", "unknown")]
+        return [a for a in self.agents if a.state not in ("offline", "idle", "unknown", *_ALERTS)]
 
 
 def parse_overview(payload) -> Snapshot:
@@ -119,7 +124,7 @@ def parse_overview(payload) -> Snapshot:
         state = state if state in _STATES else "unknown"
         model = str(row.get("model") or "")
         model = model if re.fullmatch(r"[A-Za-z0-9._:\-\[\]]{1,80}", model) else ""
-        agents.append(Agent(name, label, state, model))
+        agents.append(Agent(name, label, state, model, row.get("model_choice") is True))
     return Snapshot(agents, ok=True)
 
 
@@ -180,18 +185,28 @@ class Notifier:
 
     def __init__(self):
         self.enabled = True
-        self._seen: set[str] = set()
+        self._seen: set[tuple[str, str]] = set()
 
     def changes(self, snap: Snapshot) -> list[str]:
         if not snap.ok:
             return []
-        now = {a.name for a in snap.waiting}
+        now = {(a.name, "choice" if a.model_choice else a.state) for a in snap.agents
+               if a.state == "approval" or a.state in _ALERTS}
         fresh = now - self._seen
         self._seen = now
         if not self.enabled:
             return []
         by = {a.name: a for a in snap.agents}
-        return [f"{by[n].label} is waiting for your approval in its terminal." for n in sorted(fresh)]
+        messages = []
+        for name, kind in sorted(fresh):
+            label = by[name].label
+            if kind in _ALERTS:
+                messages.append(f"{label} · {_ALERTS[kind]}. Check the terminal.")
+            elif kind == "choice":
+                messages.append(f"{label} needs a model choice. Open its terminal.")
+            else:
+                messages.append(f"{label} is waiting for your approval in its terminal.")
+        return messages
 
 
 def tooltip(snap: Snapshot) -> str:

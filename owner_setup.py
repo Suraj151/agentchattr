@@ -8,13 +8,18 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent
 
 
-def add_notifications(rules):
+def add_notifications(rules, existing=None):
     command = shlex.join([sys.executable, "-B", str(ROOT / "claude_telemetry_hook.py"), "hook"])
-    for name in ("Notification", "PostToolUse", "PostToolUseFailure", "UserPromptSubmit", "Stop"):
-        entry = {"hooks": [{"type": "command", "command": command, "timeout": 5}]}
+    for name in ("Notification", "PostToolUse", "PostToolUseFailure", "UserPromptSubmit", "Stop", "StopFailure"):
+        entry = {"hooks": existing["hooks"] if existing else
+                 [{"type": "command", "command": command, "timeout": 5}]}
         if name == "Notification":
             entry["matcher"] = "permission_prompt"
         items = rules.setdefault(name, [])
+        if name == "Notification":
+            extra = dict(entry, matcher="elicitation_dialog|auth_success")
+            if extra not in items:
+                items.append(extra)
         if entry not in items:
             items.append(entry)
 

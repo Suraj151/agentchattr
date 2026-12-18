@@ -128,6 +128,8 @@ class Fixture(SimpleHTTPRequestHandler):
                          children=[dict(name="Probe", state="tool", updated=now)])
             if self.pending.is_set():
                 agent.update(state="approval", approval="Synthetic fixture prompt")
+            if Fixture.activity == "model_choice":
+                agent.update(state="approval", model_choice=True, approval="Choose a model in the Codex terminal.")
             agents = [agent]
             if self.claude.is_set():
                 agents.append(dict(name="claude",provider="claude",state="approval",approval="Claude test approval"))
@@ -433,7 +435,19 @@ def exercise(ws, url):
         check_activity('tool', 'Using a tool')
         check_activity('offline', 'Offline')
         check_activity('unknown', 'No signal')
+        for state, label in [('limited', 'Usage limit reached'), ('signin', 'Sign-in needed'),
+                             ('question', 'Answer in terminal'), ('failed', 'Turn failed')]:
+            Fixture.activity = state
+            evaluate("document.dispatchEvent(new Event('visibilitychange'))")
+            wait_for(f"document.querySelector('.ov-row[data-agent=codex]').textContent.includes('{label}')")
+            assert evaluate("document.querySelector('#status-codex').classList.contains('ov-problem')")
+        Fixture.activity = "model_choice"
+        evaluate("document.dispatchEvent(new Event('visibilitychange'))")
+        wait_for("document.querySelector('.ov-row[data-agent=codex]').textContent.includes('Choose model in terminal')")
+        assert evaluate("document.querySelector('#ov-terminal-list').textContent.includes('Choose a model')")
+        assert evaluate("Array.from(document.querySelectorAll('.toast')).some(t=>t.textContent.includes('model choice'))")
         check_activity('working', 'Working')
+        assert not evaluate("document.querySelector('#ov-terminal-list').textContent.includes('Choose a model')")
         print("Header and activity strip agree", width, flush=True)
         Fixture.pending.set()
         wait_for("document.querySelector('#approvals-toggle').textContent === 'Approvals (2)'")

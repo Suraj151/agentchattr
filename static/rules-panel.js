@@ -124,22 +124,34 @@ function toggleRulesPanel() {
     });
 }
 
-function remindAgents() {
+function updateRuleControls(activeCount) {
     const btn = document.querySelector('.rules-remind-btn');
-    if (btn) btn.disabled = true;
-    fetch('/api/rules/remind', { method: 'POST', headers: { 'X-Session-Token': window.SESSION_TOKEN } })
-        .then(r => r.json())
-        .then(() => {
-            if (btn) {
-                const orig = btn.textContent;
-                btn.textContent = 'Queued — next trigger';
-                setTimeout(() => { btn.textContent = orig; btn.disabled = false; }, 2500);
-            }
-        })
-        .catch(err => {
-            console.error('remind failed', err);
-            if (btn) btn.disabled = false;
-        });
+    const guide = document.getElementById('rules-guide');
+    if (!btn || !guide) return;
+    btn.disabled = !activeCount || !!btn.dataset.busy;
+    guide.textContent = activeCount
+        ? 'Remind agents resends active rules on their next turn.'
+        : 'Save a draft, then choose Activate to send it on the next agent turn.';
+    if (window.rules.some(r => r.status !== 'pending')) {
+        guide.textContent += ' Use the buttons or drag a rule onto a section heading.';
+    }
+}
+
+async function remindAgents() {
+    const btn = document.querySelector('.rules-remind-btn');
+    if (!btn || btn.disabled) return;
+    btn.dataset.busy = '1';
+    btn.disabled = true;
+    try {
+        const response = await fetch('/api/rules/remind', { method: 'POST', headers: { 'X-Session-Token': window.SESSION_TOKEN } });
+        if (!response.ok || !(await response.json()).ok) throw new Error('Reminder failed');
+        showToast('Active rules queued for the next agent turn.');
+    } catch {
+        showToast('Could not queue the reminder. Please try again.', 'error');
+    } finally {
+        delete btn.dataset.busy;
+        updateRuleControls(window.rules.filter(r => ['active', 'approved'].includes(r.status)).length);
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -170,6 +182,7 @@ function renderRulesPanel() {
     const panelRules = rules.filter(r => r.status !== 'pending');
     const activeCount = panelRules.filter(r => normalize(r.status) === 'active').length;
 
+    updateRuleControls(activeCount);
     // Update header counter
     const counter = document.getElementById('rules-counter');
     if (counter) counter.textContent = `${activeCount} active`;
@@ -183,11 +196,6 @@ function renderRulesPanel() {
         `;
         ghost.onclick = () => showCreateRule();
         list.appendChild(ghost);
-        // Centered helper text
-        const helper = document.createElement('div');
-        helper.className = 'rules-centered-hint';
-        helper.textContent = 'New rules are sent on the next agent trigger';
-        list.appendChild(helper);
         if (savedForm) {
             list.prepend(savedForm);
             if (savedFocusSelector) {
@@ -286,10 +294,31 @@ function renderRulesPanel() {
 
             card.innerHTML = `
                 <div class="rule-card-header">
+                    <span class="rule-grip" title="Drag to a section heading" aria-hidden="true">⠿</span>
                     <span class="rule-status-dot ${displayStatus}"></span>
                     <div class="rule-text">${window.escapeHtml(d.text || d.decision || '')}</div>
                 </div>
             `;
+            const actions = document.createElement('div');
+            actions.className = 'rule-controls';
+            function action(label, handler) {
+                const button = document.createElement('button');
+                button.type = 'button';
+                button.textContent = label;
+                button.onclick = e => {
+                    e.stopPropagation();
+                    handler();
+                };
+                actions.appendChild(button);
+            }
+            function move(label, type) {
+                action(label, () => window.ws.send(JSON.stringify({ type, id: d.id })));
+            }
+            if (displayStatus !== 'active') move(displayStatus === 'archived' ? 'Reactivate' : 'Activate', 'rule_activate');
+            if (displayStatus !== 'draft') move('Move to drafts', 'rule_make_draft');
+            if (displayStatus !== 'archived') move('Archive', 'rule_deactivate');
+            action('Edit', () => editRule(d.id));
+            card.appendChild(actions);
             itemsInner.appendChild(card);
         }
 
@@ -319,12 +348,6 @@ function renderRulesPanel() {
         itemsContainer.appendChild(itemsInner);
         list.appendChild(itemsContainer);
     }
-
-    // Centered helper text at bottom
-    const helper = document.createElement('div');
-    helper.className = 'rules-centered-hint';
-    helper.textContent = 'New rules are sent on the next agent trigger';
-    list.appendChild(helper);
 
     // Re-insert preserved create form at top
     if (savedForm) {
@@ -374,7 +397,7 @@ function showCreateRule() {
         <input type="text" placeholder="Write a short rule agents should follow" class="rule-create-text" maxlength="160" autofocus>
         <div class="job-create-actions">
             <button class="cancel-btn" onclick="this.closest('.job-create-form').remove()">Cancel</button>
-            <button class="create-btn" onclick="submitCreateRule(this)">Create</button>
+            <button class="create-btn" onclick="submitCreateRule(this)">Save draft</button>
         </div>
     `;
     list.prepend(form);

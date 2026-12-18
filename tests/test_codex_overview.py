@@ -50,6 +50,18 @@ class CodexOverviewTests(unittest.TestCase):
             self.assertNotIn(secret, encoded)
         return out
 
+    def test_usage_error_survives_complete_and_clears_on_retry(self):
+        _, path = self.session()
+        self.append(path, "event_msg", type="error", codex_error_info="usage_limit_exceeded", message=CREDENTIAL)
+        self.append(path, "event_msg", type="task_complete")
+        self.assertEqual(self.snapshot()["state"], "limited")
+        self.append(path, "event_msg", type="task_started")
+        self.assertEqual(self.snapshot()["state"], "working")
+        self.append(path, "event_msg", type="error", message="You’ve hit your usage limit. " + PROMPT)
+        self.assertEqual(self.snapshot()["state"], "limited")
+        self.append(path, "event_msg", type="error", codex_error_info="context_window_exceeded")
+        self.assertEqual(self.snapshot()["state"], "context_full")
+
     def test_empty_and_other_room(self):
         self.assertEqual(self.snapshot(), {})
         other = self.home / "room-other"

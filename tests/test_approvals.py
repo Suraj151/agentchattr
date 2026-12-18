@@ -64,3 +64,94 @@ class ApprovalTests(unittest.TestCase):
                 run.side_effect = [CompletedProcess([], 0, sessions), CompletedProcess([], 0, menu)]
                 self.assertTrue(pending(d, "codex", "codex", single=True))
                 self.assertEqual(run.call_args.args[0][-1], "=agentchattr-" + target + ":")
+
+
+class ModelChoiceTests(unittest.TestCase):
+    menu = ("Approaching rate limits\n› 1. Switch to another model    Uses fewer credits for upcoming turns\n"
+            "  2. Keep current model\n  3. Keep current model (never show again)\n"
+            "     Hide future rate limit reminders about switching models\n"
+            "  Press enter to confirm or esc to cancel")
+
+    def test_visible_menu_only(self):
+        from approvals import MODEL_CHOICE
+        for menu in (self.menu, self.menu.replace("› 1", "  1").replace("  3.", "› 3."),
+                     "1. Switch to smaller\n› 2. Continue with current model\nEnter to select"):
+            self.assertEqual(parse_prompt("codex", "private data\n" + menu), MODEL_CHOICE)
+        for pane in (self.menu + "\n› Do more work", "99% context used", "Keep current model",
+                     self.menu.replace("›", " "), self.menu + "\nRunning tests"):
+            self.assertIsNone(parse_prompt("codex", pane))
+        self.assertIsNone(parse_prompt("claude", self.menu))
+
+    def test_overview_and_notification(self):
+        import overview
+        import desktop_ui
+        from approvals import MODEL_CHOICE
+        notifier = desktop_ui.Notifier()
+        with tempfile.TemporaryDirectory() as tmp, patch("approvals.pending", return_value=MODEL_CHOICE), \
+                patch("codex_overview.snapshot", return_value={"state":"idle", "context_left":1}):
+            data = overview.collect({"agents":{"codex":{"command":"codex"}}, "server":{"data_dir":tmp}},
+                                    {"codex":{"base":"codex"}}, {"codex":{"available":True}})
+        snap = desktop_ui.parse_overview(data)
+        self.assertIn("model choice", notifier.changes(snap)[0])
+        self.assertFalse(notifier.changes(snap))
+        self.assertFalse(notifier.changes(desktop_ui.parse_overview([])))
+        self.assertTrue(notifier.changes(snap))
+
+    def test_mention_waits(self):
+        import wrapper_unix
+        from subprocess import CompletedProcess
+        with patch.object(wrapper_unix, "_owned_pane", return_value="%8"), \
+                patch.object(wrapper_unix.subprocess, "run", side_effect=[
+                    CompletedProcess([], 0, self.menu.encode()), CompletedProcess([], 0, b"ready")]) as run, \
+                patch.object(wrapper_unix.time, "sleep") as sleep:
+            self.assertTrue(wrapper_unix._wait_for_model_choice(b"owner", None))
+            sleep.assert_called_once()
+            self.assertEqual([c.args[0][1] for c in run.call_args_list], ["capture-pane"] * 2)
+            self.assertFalse(wrapper_unix._wait_for_model_choice(b"owner", lambda: True))
+
+    def test_limit_and_removal(self):
+        import desktop_ui
+        import overview
+        from approvals import LIMIT_NOTICE
+        pane = "■ You’ve hit your usage limit. Try later.\n\n› Explain this code\n  99% context left"
+        self.assertEqual(parse_prompt("codex", pane), LIMIT_NOTICE)
+        self.assertIsNone(parse_prompt("codex", pane+"\n› next question\n• Working"))
+        for cli in ("codex", "claude"):
+            with tempfile.TemporaryDirectory() as tmp, patch("approvals.pending",return_value=None), \
+                    patch(cli+"_overview.snapshot", return_value=dict(state="idle", weekly_left=0, reset=2000000000)):
+                data = overview.collect({"agents":{cli:{"command":cli}}, "server":{"data_dir":tmp}},
+                                        {cli:{"base":cli}}, {cli:{"available":True}})
+                self.assertEqual(data["agents"][0]["limit_reset"], 2000000000)
+                snap = desktop_ui.parse_overview(data)
+                self.assertFalse(snap.waiting)
+                notifier = desktop_ui.Notifier()
+                self.assertIn("Usage limit reached", notifier.changes(snap)[0])
+                self.assertFalse(notifier.changes(snap))
+
+    def test_room_alert_upgrade(self):
+        import json
+        import desktop_setup as ds
+        with tempfile.TemporaryDirectory() as tmp, patch.object(ds, "ROOM", Path(tmp)/"room"), \
+                patch.object(ds, "MARKER", Path(tmp)/"marker"):
+            self.assertFalse(ds.refresh_alerts())
+            saved = ds.enroll(ds.ROOM)
+            key = ds.FILES["claude"]
+            path = ds.ROOM / key
+            config = json.loads(path.read_text())
+            config["hooks"].pop("StopFailure")
+            config["hooks"]["Notification"] = [entry for entry in config["hooks"]["Notification"]
+                                                 if entry["matcher"] == "permission_prompt"]
+            saved[key][1] = json.dumps(config)
+            path.write_text(saved[key][1])
+            ds.MARKER.write_text(json.dumps(dict(hooks=saved)))
+            self.assertTrue(ds.refresh_alerts())
+            self.assertFalse(ds.refresh_alerts())
+            self.assertIn("StopFailure", json.loads(path.read_text())["hooks"])
+            upgraded = path.read_text()
+            path.write_text("custom")
+            with self.assertRaises(ValueError):
+                ds.refresh_alerts()
+            self.assertEqual(path.read_text(), "custom")
+            path.write_text(upgraded)
+            ds.restore(ds.ROOM, json.loads(ds.MARKER.read_text())["hooks"])
+            self.assertFalse(path.exists())

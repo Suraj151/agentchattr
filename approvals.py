@@ -6,8 +6,37 @@ import shutil
 import subprocess
 
 
+MODEL_CHOICE = "Choose whether to switch models or keep the current model in the Codex terminal."
+
+
+def model_menu(pane):
+    """Recognize a live Codex rate-limit menu, never a usage percentage or old output."""
+    lines = [line.strip() for line in pane[-3000:].splitlines() if line.strip()][-16:]
+    if not lines:
+        return False
+    # Compact terminals wrap descriptions and may omit the confirmation footer.
+    if re.fullmatch(r"(?i)(?:press )?enter (?:to )?(?:confirm|select|continue|submit)(?:.*esc.*)?", lines[-1]):
+        lines.pop()
+    text = " ".join(lines)
+    menu = re.search(r"(?i)(?:^| )([›❯>] ?)?1\.\s+switch to .{1,240}? "
+                     r"([›❯>] ?)?2\.\s+(?:keep (?:the )?|continue with (?:the )?)current model"
+                     r"(?: (?:[›❯>] ?)?3\.\s+keep current model \(never show again\)"
+                     r"(?: hide future rate limit reminders about switching models)?)?$", text)
+    return bool(menu and re.search(r"[›❯>] ?[123]\.", menu[0]))
+
+
+LIMIT_NOTICE = "Usage limit reached"
+
+
 def parse_prompt(provider, pane):
+    if provider == "codex" and model_menu(pane):
+        return MODEL_CHOICE
     tail = pane[-12000:].strip()
+    # Only match a CLI error at the bottom, never arbitrary message content.
+    if provider == "codex" and re.search(
+            r"(?im)^[ \t]*[■✖][ \t]+(?:you.ve hit your usage limit|usage limit reached)\b[^\n]*"
+            r"(?:\n[ \t]+[^\n›■]{1,160}){0,3}\s*(?:›[^\n]*\n?[^\n]*)?\Z", tail):
+        return LIMIT_NOTICE
     questions = {
         "codex": r"Would you like to (?:run the following command|make the following edits)\?",
         "claude": r"Do you want to (?:proceed|allow|make this edit)",

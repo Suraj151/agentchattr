@@ -111,6 +111,62 @@ def enable(chat_access=False):
     return True
 
 
+def refresh_alerts():
+    """Update only a previously enrolled, unchanged room. Preserve uninstall history."""
+    if MARKER.is_symlink() or MARKER.parent.is_symlink():
+        raise ValueError("Refusing linked setup metadata")
+    if not MARKER.is_file():
+        return False
+    state = json.loads(MARKER.read_text())
+    key = FILES["claude"]
+    path = ROOM / key
+    if ROOM.is_symlink() or path.parent.is_symlink() or path.is_symlink():
+        raise ValueError("Refusing linked room settings")
+    _, previous = state["hooks"][key]
+    if path.read_text() != previous:
+        raise ValueError("Claude settings changed since setup. Leaving them untouched.")
+    config = json.loads(previous)
+    from owner_setup import add_notifications
+    # Use the original enrolled interpreter, even when updating from another Python.
+    import shlex
+    notification = None
+    for entry in config["hooks"].get("Notification", []):
+        hooks = entry.get("hooks", [])
+        if entry.get("matcher") != "permission_prompt" or len(hooks) != 1:
+            continue
+        args = shlex.split(hooks[0].get("command", ""))
+        if (len(args) == 4 and args[1:] == ["-B", str(ROOT / "claude_telemetry_hook.py"), "hook"]
+                and hooks[0].get("type") == "command" and hooks[0].get("timeout") == 5):
+            notification = entry
+            break
+    if not notification:
+        raise ValueError("No managed Claude notification hook found")
+    add_notifications(config["hooks"], existing=notification)
+    if config == json.loads(previous):
+        return False
+    new = json.dumps(config, indent=2) + "\n"
+    state["hooks"][key][1] = new
+    _replace_private(path, new)
+    try:
+        _replace_private(MARKER, json.dumps(state))
+    except BaseException:
+        _replace_private(path, previous)
+        raise
+    return True
+
+
+def _replace_private(path, text):
+    import tempfile
+    fd, temp = tempfile.mkstemp(dir=path.parent)
+    try:
+        with os.fdopen(fd, "w") as stream:
+            stream.write(text)
+        os.replace(temp, path)
+    except BaseException:
+        Path(temp).unlink(missing_ok=True)
+        raise
+
+
 def set_chat_access(allowed):
     """Turn the six AgentChattr chat tools' prompt-free access on or off for an existing setup.
 

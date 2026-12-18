@@ -119,6 +119,23 @@ def inject(text: str, *, tmux_session: str, delay: float = 0.3, identity=None) -
         return False
 
 
+def _wait_for_model_choice(identity, stop_requested):
+    """Hold the queued mention instead of pressing Enter on a visible model menu."""
+    from approvals import model_menu
+    while not (stop_requested and stop_requested()):
+        pane = _owned_pane(identity)
+        if not pane:
+            return False
+        result = subprocess.run(["tmux", "capture-pane", "-p", "-J", "-t", pane],
+                                capture_output=True, timeout=TMUX_COMMAND_TIMEOUT)
+        if result.returncode:
+            return False
+        if not model_menu(result.stdout.decode("utf-8", "replace")):
+            return True
+        time.sleep(1)
+    return False
+
+
 def _deliver(text: str, tmux_session: str, buffer_name: str, delay: float, identity=None) -> bool:
     """The paste-then-Enter sequence; every tmux exit status is checked."""
     pane = _pane_id(tmux_session) if identity is None else _owned_pane(identity)
@@ -324,6 +341,9 @@ def run_agent(
 
     def deliver(text):
         target = identity
+        if target and Path(command).stem.lower() == "codex":
+            if not _wait_for_model_choice(target, lambda: identity != target):
+                return False
         return bool(target) and inject(text, tmux_session=session_name,
                                        delay=inject_delay, identity=target)
 

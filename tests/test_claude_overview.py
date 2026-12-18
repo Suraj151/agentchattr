@@ -82,6 +82,17 @@ class ClaudeOverviewTests(unittest.TestCase):
     def test_slug_matches_claude_code_folder_names(self):
         self.assertEqual(co.project_slug(Path("/home/user/.local/state/agentchattr/room")), "-home-user--local-state-agentchattr-room")
 
+    def test_failed_turn_overrides_idle(self):
+        from unittest.mock import patch
+        self.fx.registry(status="idle")
+        with patch.object(co, "telemetry_dir", return_value=self.fx.home):
+            now = int(time.time())
+            data = dict(updated=now, failure="limited", failed_at=now, weekly_left=0,
+                        weekly_updated=now, reset=now + 10)
+            (self.fx.home / (SID + ".json")).write_text(json.dumps(data))
+            self.assertEqual(self.snap(now=now)["state"], "limited")
+            self.assertEqual(self.snap(now=now+11)["state"], "idle")
+
     def test_no_session_returns_empty(self):
         self.assertEqual(self.snap(), {})
 

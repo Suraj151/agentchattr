@@ -72,6 +72,12 @@ A loopback initialization error can stop even a read-only command before it reac
 
 If Bubblewrap is missing or reports a loopback failure, setup offers an optional repair. Answer **y** to allow sudo to install missing Ubuntu packages and, if needed, load the system `bwrap-userns-restrict` AppArmor profile. This affects Bubblewrap across the machine. Setup preserves an existing profile and checks again. It leaves global user namespace restrictions in place. Press Enter to skip. Noninteractive and `--no-launch` runs skip the repair. If the check still fails, desktop installation continues with a warning. See [Codex Linux prerequisites](https://developers.openai.com/codex/concepts/sandboxing#prerequisites).
 
+#### Terminal decisions and limits
+
+Open **Agents** to see why an agent stopped. A Codex model choice also appears under **Approvals**. Answer it in the terminal. The app reads visible menus in managed tmux sessions on Linux and macOS. A context percentage alone never triggers a usage-limit warning. The app shows quota reset times when supplied. Check the terminal for details if a turn fails.
+
+Desktop updates refresh Claude alerts only in an unchanged room already enrolled in desktop approvals. They leave custom settings and global CLI configuration alone. Restart the server and desktop app after updating. Relaunch agents after saving work to pick up new hooks and queued-message handling. Older CLIs or different menu wording may not report every alert.
+
 #### Which restart do I need?
 
 If you already stopped the server and reopened the app after updating, skip these extra steps. For individual changes, save drafts first and choose the matching action.

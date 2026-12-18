@@ -71,7 +71,23 @@ def _summary(path, stamp, size):
                 result["permissions"] = " · ".join(filter(None, (
                     _label((p.get("sandbox_policy") or {}).get("type")),
                     _label(p.get("approval_policy")))))
+            elif kind == "event_msg" and event == "error":
+                code = p.get("codex_error_info")
+                if isinstance(code, dict):
+                    code = next(iter(code), "")
+                message = str(p.get("message", ""))[:200]
+                if code in ("usage_limit_exceeded", "usageLimitExceeded", "rate_limit_exceeded") or re.search(
+                        r"(?i)^(?:you.ve hit your usage limit|usage limit reached|rate limit exceeded)", message):
+                    result["state"] = "limited"
+                elif code in ("context_window_exceeded", "contextWindowExceeded"):
+                    result["state"] = "context_full"
+                elif code in ("unauthorized", "authentication_failed"):
+                    result["state"] = "signin"
+                else:
+                    result["state"] = "failed"
             elif kind == "event_msg" and event in ("task_complete", "turn_aborted"):
+                if result["state"] in ("limited", "context_full", "signin", "failed"):
+                    continue
                 result["state"] = "idle"
             elif kind == "event_msg" and event == "task_started":
                 result["state"] = "working"
@@ -99,10 +115,12 @@ def _summary(path, stamp, size):
 def _read(path):
     stat = path.stat()
     report = _summary(path, stat.st_mtime_ns, stat.st_size).copy()
-    if time.time() - report["updated"] > 300 and report["state"] != "idle":
+    if time.time() - report["updated"] > 300 and report["state"] in ("working", "tool"):
         report["state"] = "unknown"
     for key, reset in (("weekly_left", "reset"), ("session_left", "session_reset")):
         if report.get(reset) and report[reset] <= time.time():
+            if report.get(key) == 0 and report["state"] == "limited":
+                report["state"] = "unknown"
             report.pop(key, None)
             report.pop(reset, None)
     return report

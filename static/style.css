@@ -1905,7 +1905,7 @@ body.channels-in-sidebar #channel-bar {
 }
 
 .rules-group-header.empty-group,
-.jobs-group-header.empty-group { opacity: 0.35; }
+.jobs-group-header.empty-group { opacity: 0.8; }
 
 .rules-group-header.drop-target,
 .jobs-group-header.drop-target {
@@ -1934,19 +1934,40 @@ body.channels-in-sidebar #channel-bar {
 .rules-group-items .rule-card:last-child,
 .jobs-group-items .job-card:last-child { border-bottom: none; }
 
-.rules-centered-hint {
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    flex: 1;
-    padding: 16px;
-    font-size: var(--sb-meta-fs);
+#rules-guide, #jobs-guide {
+    padding: 8px var(--sb-padding);
     color: var(--text-dim);
-    opacity: 0.4;
-    text-align: center;
+    font-size: 12px;
+    line-height: 1.5;
+    border-bottom: 1px solid var(--border);
+}
+.rule-grip, .job-grip { cursor: grab; color: var(--text-dim); }
+.rule-controls, .job-controls {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    margin-top: 8px;
+}
+.rule-card.editing .rule-controls, .rule-card.editing .rule-grip { display: none; }
+.rule-controls button, .job-controls button {
+    line-height: 1.3;
+    font-family: inherit;
+    font-size: 12px;
+    font-weight: 600;
+    color: var(--text);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-sm);
+    background: var(--white-06);
+    padding: 5px 9px;
+    cursor: pointer;
+}
+.rule-controls button:first-child, .job-controls button:first-child { border-color: var(--accent); }
+.rule-controls button:hover, .rule-controls button:focus-visible,
+.job-controls button:hover, .job-controls button:focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: 1px;
 }
 
-/* Rule card — mirrors .job-card */
 .rule-card {
     padding: var(--sb-padding);
     border-bottom: var(--sb-card-border-width) solid var(--sb-card-border-color);

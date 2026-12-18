@@ -565,6 +565,35 @@ function _flipRenderJobs() {
 // Render jobs list
 // ---------------------------------------------------------------------------
 
+// Buttons and header drops use the same persisted transition.
+const pendingMoves = new Set();
+async function moveJob(id, status) {
+    const key = String(id);
+    if (pendingMoves.has(key)) return;
+    pendingMoves.add(key);
+    try {
+        const response = await fetch(`/api/jobs/${id}`, {
+            method: 'PATCH',
+            headers: { 'Content-Type': 'application/json', 'X-Session-Token': window.SESSION_TOKEN },
+            body: JSON.stringify({ status }),
+        });
+        if (!response.ok) throw new Error('Job update rejected');
+        const saved = await response.json();
+        if (String(saved.id) !== key || saved.status !== status) throw new Error('Unexpected job response');
+        const job = jobsData.find(item => String(item.id) === key);
+        if (!job || job.updated_at > saved.updated_at) return;
+        job.status = saved.status;
+        job.updated_at = saved.updated_at;
+        job.sort_order = saved.sort_order;
+        _expandedGroups.add(status);
+        _flipRenderJobs();
+    } catch {
+        showToast('Could not move the job. Please try again.', 'error');
+    } finally {
+        pendingMoves.delete(key);
+    }
+}
+
 function renderJobsList() {
     const list = document.getElementById('jobs-list');
     if (!list) return;
@@ -652,19 +681,7 @@ function renderJobsList() {
             header.classList.remove('drop-target');
             const draggedId = _draggedJobId;
             if (!draggedId || _draggedJobStatus === group.key) return;
-            const oldStatus = _draggedJobStatus;
-            try {
-                await fetch(`/api/jobs/${draggedId}`, {
-                    method: 'PATCH',
-                    headers: { 'Content-Type': 'application/json', 'X-Session-Token': window.SESSION_TOKEN },
-                    body: JSON.stringify({ status: group.key }),
-                });
-                const act = jobsData.find(a => String(a.id) === String(draggedId));
-                _beginJobReorderMute({ ids: [draggedId], channel: window.activeChannel, status: group.key });
-                if (act) act.status = group.key;
-                _flipRenderJobs();
-
-            } catch (err) { console.error('Failed to change status:', err); }
+            await moveJob(draggedId, group.key);
         });
 
         list.appendChild(header);
@@ -691,6 +708,7 @@ function renderJobsList() {
 
             card.innerHTML = `
                 <div class="job-card-header">
+                    <span class="job-grip" title="Drag to reorder or change status" aria-hidden="true">⠿</span>
                     <span class="job-status-dot ${a.status}"></span>
                     <span class="job-title">${window.escapeHtml(a.title)}</span>
                     <span class="job-msg-count">${msgCount > 0 ? msgCount : ''}</span>
@@ -699,6 +717,20 @@ function renderJobsList() {
             `;
 
 
+            const controls = document.createElement('div');
+            controls.className = 'job-controls';
+            controls.addEventListener('pointerdown', e => e.stopPropagation());
+            controls.addEventListener('click', e => e.stopPropagation());
+            for (const [status, label] of [['done', 'Make active'], ['open', 'To Do'], ['archived', 'Close job']]) {
+                if (status === group.key) continue;
+                const button = document.createElement('button');
+                button.type = 'button';
+                button.textContent = label;
+                button.dataset.status = status;
+                button.onclick = () => moveJob(a.id, status);
+                controls.appendChild(button);
+            }
+            card.appendChild(controls);
             card.draggable = true;
             card.addEventListener('dragstart', (e) => {
                 let ids = [card.dataset.id];
