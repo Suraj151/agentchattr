@@ -110,7 +110,15 @@ Sessions started before this update need to exit through their terminal once. Fo
 
 #### Give Codex access to additional folders
 
-With **Automatic review** or **Workspace edits**, choose **Workspace → Start Codex → Additional folders…**. This is separate from **Add project folder…**. You can use either option or both.
+**Enable the folder buttons**
+
+1. Open **Agents → Codex → Next launch → Permissions**. Choose **Workspace edits** to review requests for extra access yourself. **Automatic review** also enables folder selection and lets Codex approve or deny requests in the initial conversation. Both modes allow edits and deletions in writable folders without asking each time.
+2. If prompted, choose **Pair to review changes** and finish pairing. Choose **Review changes**, confirm in **Approvals** and wait for the saved message.
+3. Finish any current work and exit the old Codex session. Choose **Workspace → Start Codex…**. Answer **Chat access** if it appears. In **Start an agent**, check that **Permissions** shows `workspace-write` or `auto-review`. Launcher defaults and both read-only modes hide the folder buttons. No server restart is needed for a saved preset.
+
+**Choose folders for this launch**
+
+Use **Add project folder…** for one writable project. This adds write access while Codex still starts in the room folder. Use **Additional folders…** for references or more writable directories. You can use either button or both. For example, add your project as writable and leave **Allow edits** unchecked for a separate reference manual directory.
 
 1. Choose **Add folder…** for each directory, even when they have different parents.
 2. Leave **Allow edits** unchecked for reference material. Codex uses its existing read access. The launcher lists these paths in the shell variable `AGENTCHATTR_READ_FOLDERS` as a JSON array. This cannot bypass system restrictions or revoke existing write access.

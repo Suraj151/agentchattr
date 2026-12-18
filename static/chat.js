@@ -358,7 +358,7 @@ function addCodeCopyButtons(container) {
             e.stopPropagation();
             const code = pre.querySelector('code')?.textContent || pre.textContent;
             try {
-                await navigator.clipboard.writeText(code);
+                await copyChatContent(code);
                 btn.textContent = 'copied!';
                 setTimeout(() => { btn.textContent = 'copy'; }, 1500);
             } catch (err) {
@@ -2811,28 +2811,62 @@ function setupScroll() {
 
 // --- Reply ---
 
-function copyMessage(msgId, event) {
+// Qt WebEngine can expose the asynchronous Clipboard API but deny writes.
+// Supply both formats during the click without changing focus or selection.
+async function copyChatContent(text, html = '') {
+    function copyDuringClick() {
+        let supplied = false;
+        function populate(e) {
+            if (!e.clipboardData) return;
+            e.clipboardData.setData('text/plain', text);
+            if (html) e.clipboardData.setData('text/html', html);
+            e.preventDefault();
+            supplied = true;
+        }
+        document.addEventListener('copy', populate, true);
+        try {
+            return document.execCommand('copy') && supplied;
+        } catch {
+            return false;
+        } finally {
+            document.removeEventListener('copy', populate, true);
+        }
+    }
+    const desktop = document.documentElement.classList.contains('desktop');
+    if (desktop && copyDuringClick()) return;
+    try {
+        if (html && navigator.clipboard?.write && window.ClipboardItem) {
+            await navigator.clipboard.write([new ClipboardItem({
+                'text/html': new Blob([html], {type: 'text/html'}),
+                'text/plain': new Blob([text], {type: 'text/plain'}),
+            })]);
+            return;
+        }
+    } catch { /* Some browsers allow only plain text. */ }
+    try {
+        await navigator.clipboard.writeText(text);
+    } catch (error) {
+        if (desktop || !copyDuringClick()) throw error;
+    }
+}
+
+async function copyMessage(msgId, event) {
     if (event) event.stopPropagation();
     const el = document.querySelector(`.message[data-id="${msgId}"]`);
     if (!el) return;
     const msgText = el.querySelector('.msg-text');
     const html = msgText?.innerHTML || '';
     const markdown = el.dataset.rawText || msgText?.innerText || '';
-    const done = () => {
+    try {
+        await copyChatContent(markdown, html);
+        showToast('Message copied');
         const btn = el.querySelector('.bubble-copy');
         if (btn) {
             btn.classList.add('copied');
             setTimeout(() => btn.classList.remove('copied'), 1500);
         }
-    };
-    // Rich HTML + raw markdown — rich editors get HTML, code/markdown editors get source
-    if (navigator.clipboard.write) {
-        navigator.clipboard.write([new ClipboardItem({
-            'text/html': new Blob([html], {type: 'text/html'}),
-            'text/plain': new Blob([markdown], {type: 'text/plain'}),
-        })]).then(done);
-    } else {
-        navigator.clipboard.writeText(markdown).then(done);
+    } catch {
+        showToast('Copy failed. Select the message text and use the Copy shortcut.', 'error');
     }
 }
 

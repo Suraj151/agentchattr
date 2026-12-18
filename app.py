@@ -1084,7 +1084,8 @@ async def websocket_endpoint(websocket: WebSocket):
     # Send registered instances (used for pills/mentions)
     agent_cfg = registry.get_agent_config() if registry else {}
     initial = {"type": "agents", "data": agent_cfg}
-    if websocket.client and websocket.client.host in ("127.0.0.1", "::1", "localhost"):
+    client = getattr(websocket, "client", None)
+    if client and client.host in ("127.0.0.1", "::1", "localhost"):
         from desktop_agents import provider_settings
         initial["providers"] = await asyncio.to_thread(provider_settings, config)
     await websocket.send_text(json.dumps(initial))
