@@ -46,6 +46,10 @@
     const results = dialog.querySelector('section');
     let active;
     const open = () => {
+        // Messages of a channel someone else hosts are not saved here: only those on the page can be searched.
+        const away = window.Shared?.is(window.activeChannel);
+        dialog.querySelector('h2').textContent = away ? 'Search #' + Shared.label(window.activeChannel) : 'Search local history';
+        dialog.querySelector('details').hidden = !!away;
         if (!dialog.open) dialog.showModal();
         form.elements.q.focus();
         form.elements.q.select();
@@ -66,7 +70,30 @@
         status.textContent = '';
     };
 
+    function show(hit, when) {
+        const item = make('button');
+        item.type = 'button';
+        item.append(make('strong', '#' + hit.channel + (hit.title ? ' · Job · ' + hit.title : '')),
+            make('small', hit.sender + ' · ' + when), make('span', hit.excerpt));
+        item.onclick = () => jump(hit);
+        results.append(item);
+    }
+
+    function searchJoined(text) {
+        const hits = Shared.search(text);
+        results.replaceChildren();
+        for (const hit of hits.slice(0, 50)) show(hit, hit.when);
+        status.textContent = (hits.length > 50 ? 'Newest 50 matches' : hits.length ? hits.length + ' found' : 'No matches')
+            + ' in the messages loaded so far. Scroll up in the channel to load older ones.';
+        results.scrollTop = 0;
+    }
+
     async function jump(hit) {
+        if (hit.row) {
+            dialog.close();
+            window.scrollToMessage(hit.row);
+            return;
+        }
         if (hit.job_id == null) {
             if (!document.querySelector('.message[data-id="' + Number(hit.id) + '"]')) {
                 status.textContent = 'Message outside loaded history. Increase the history limit and reload to jump.';
@@ -99,6 +126,7 @@
     form.onsubmit = async event => {
         event.preventDefault();
         active?.abort();
+        if (window.Shared?.is(window.activeChannel)) return searchJoined(form.elements.q.value.trim());
         const request = active = new AbortController();
         const params = new URLSearchParams(new FormData(form));
         for (const field of ['start', 'end']) {
@@ -121,13 +149,7 @@
             status.textContent = data.more ? 'Newest 50 matches. Narrow the filters to see others.' :
                 data.results.length ? data.results.length + ' found' : 'No matches.';
             for (const hit of data.results) {
-                const item = make('button');
-                item.type = 'button';
-                item.append(make('strong', '#' + hit.channel + (hit.title ? ' · Job · ' + hit.title : '')),
-                    make('small', hit.sender + ' · ' + new Date(hit.timestamp * 1000).toLocaleString()),
-                    make('span', hit.excerpt));
-                item.onclick = () => jump(hit);
-                results.append(item);
+                show(hit, new Date(hit.timestamp * 1000).toLocaleString());
             }
             results.scrollTop = 0;
         } catch (error) {

@@ -46,31 +46,36 @@ class Router:
                 mentions.add(name)
         return list(mentions)
 
-    def _is_agent(self, sender: str) -> bool:
+    def is_agent(self, sender: str) -> bool:
         return sender.lower() in self.agent_names
+
+    def human_targets(self, text: str) -> list[str]:
+        """Who a person's message is for. Reads no channel state and changes none."""
+        mentions = self.parse_mentions(text)
+        if mentions:
+            return mentions
+        if self.default_mention in ("both", "all"):
+            return list(self.agent_names)
+        if self.default_mention == "none":
+            return []
+        return [self.default_mention]
 
     def get_targets(self, sender: str, text: str, channel: str = "general") -> list[str]:
         """Determine which agents should receive this message."""
         ch = self._get_ch(channel)
-        mentions = self.parse_mentions(text)
 
-        if not self._is_agent(sender):
+        if not self.is_agent(sender):
             # Human message resets hop counter and unpauses
             ch["hop_count"] = 0
             ch["paused"] = False
             ch["guard_emitted"] = False
-            if not mentions:
-                if self.default_mention in ("both", "all"):
-                    return list(self.agent_names)
-                elif self.default_mention == "none":
-                    return []
-                return [self.default_mention]
-            return mentions
+            return self.human_targets(text)
         else:
             # Agent message: blocked while loop guard is active
             if ch["paused"]:
                 return []
             # Only route if explicit @mention
+            mentions = self.parse_mentions(text)
             if not mentions:
                 return []
             ch["hop_count"] += 1

@@ -309,7 +309,15 @@ def main():
     parser.add_argument("--upload-dir")
     parser.add_argument("--user-services", action="store_true", help="Start the existing ~/.local/bin/agentchattr services")
     parser.add_argument("--check", action="store_true", help="Check imports and config without starting anything")
+    parser.add_argument("--new-window", action="store_true", help="Choose a project for a separate window")
     args = parser.parse_args()
+    if args.new_window and not args.check:
+        from qtpy.QtWidgets import QApplication
+        from wingsdesk.desktop.workspaces import show_workspaces
+        app = QApplication.instance() or QApplication([sys.argv[0]])
+        app.setApplicationDisplayName("WingsDesk")
+        show_workspaces(None, None)
+        return 0
     try:
         apply_cli_overrides()
         normalize_room_env()

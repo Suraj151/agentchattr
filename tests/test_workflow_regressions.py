@@ -5,7 +5,7 @@ from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import Mock, patch
 
-from wingsdesk.server import app
+from wingsdesk.server import background
 from wingsdesk.server.jobs import JobStore
 from wingsdesk.server.rules import RuleStore
 from wingsdesk.server.schedules import ScheduleStore, compute_next_run
@@ -23,11 +23,11 @@ class WorkflowTests(unittest.TestCase):
         schedules.create("review", ["a", "b"], "design", one_shot=True, send_at=1060)
         chat = Mock()
         clock.return_value = 1059
-        app._dispatch_due(schedules, chat)
+        background._dispatch_due(schedules, chat)
         chat.add.assert_not_called()
         clock.return_value = 1060
-        app._dispatch_due(schedules, chat)
-        app._dispatch_due(ScheduleStore(self.path), chat)
+        background._dispatch_due(schedules, chat)
+        background._dispatch_due(ScheduleStore(self.path), chat)
         chat.add.assert_called_once_with("user", "@a @b review", channel="design")
         self.assertEqual(ScheduleStore(self.path).list_all(), [])
 
@@ -41,8 +41,8 @@ class WorkflowTests(unittest.TestCase):
         self.assertEqual(schedules.run_due(), [])
         schedules.toggle(key)
         chat = Mock()
-        app._dispatch_due(schedules, chat)
-        app._dispatch_due(schedules, chat)
+        background._dispatch_due(schedules, chat)
+        background._dispatch_due(schedules, chat)
         chat.add.assert_called_once()
         self.assertEqual(ScheduleStore(self.path).get(key)["next_run"], 5300)
 
@@ -54,7 +54,7 @@ class WorkflowTests(unittest.TestCase):
         chat = Mock()
         chat.add.side_effect = OSError
         with self.assertRaises(OSError):
-            app._dispatch_due(schedules, chat)
+            background._dispatch_due(schedules, chat)
         self.assertEqual(len(ScheduleStore(self.path).run_due()), 1)
 
     def test_daily_year_rollover(self):

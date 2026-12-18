@@ -3162,58 +3162,12 @@ footer {
     z-index: 2;
 }
 
-/* --- Mention toggles --- */
-
-#mention-toggles-row {
+#composer-tools {
     display: flex;
     align-items: center;
+    justify-content: flex-end;
     gap: 8px;
     margin-bottom: 8px;
-}
-
-#mention-toggles {
-    display: flex;
-    gap: 6px;
-    overflow-x: auto;
-    scrollbar-width: none;
-    flex: 1;
-    min-width: 0;
-}
-#mention-toggles::-webkit-scrollbar { display: none; }
-
-/* Hide the whole row only when BOTH the mention toggles are empty AND the
-   clear button is absent — otherwise keep the row so clear chat is reachable. */
-#mention-toggles-row:has(#mention-toggles:empty):not(:has(#clear-chat-btn)) {
-    display: none;
-}
-
-.mention-toggle {
-    background: var(--bg-subtle);
-    border: 1px solid var(--border);
-    border-radius: 14px;
-    color: var(--text-dim);
-    padding: 3px 12px;
-    font-family: inherit;
-    font-size: 12px;
-    font-weight: 600;
-    cursor: pointer;
-    flex: none;
-    max-width: 26ch;
-    white-space: nowrap;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    transition: all 0.2s;
-}
-
-.mention-toggle:hover {
-    border-color: var(--agent-color, var(--accent));
-    color: color-mix(in srgb, var(--agent-color, var(--accent)) var(--ink-mix, 50%), var(--text-strong));
-}
-
-.mention-toggle.active {
-    background: color-mix(in srgb, var(--agent-color, var(--accent)) 20%, transparent);
-    border-color: var(--agent-color, var(--accent));
-    color: color-mix(in srgb, var(--agent-color, var(--accent)) var(--ink-mix, 50%), var(--text-strong));
 }
 
 #attachments {
@@ -4596,6 +4550,10 @@ a.file-attachment:hover { border-color: var(--accent); }
 .decision-resolved { overflow-wrap:anywhere; white-space:pre-wrap; }
 
 /* --- Narrow and short windows: keep room for the chat itself --- */
+
+/* A closed side panel is pulled out of the way by its full width. Capped at part of a narrow
+   window it was narrower than that, so the chat grew wider than the window. */
+#content-area > :is(#jobs-panel, #changes-panel, #rules-panel).hidden { max-width: none; }
 
 @media (max-width: 1100px) {
     /* The agent row gets its own line; the buttons sit under it. */

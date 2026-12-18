@@ -26,7 +26,7 @@ TOGGLES = [
     ("rules", "toggleRulesPanel()", "toggleRulesPanel()"),
     ("pins", "togglePinsPanel()", "togglePinsPanel()"),
     ("changes", "Changes.toggle(true)", "Changes.toggle(false)"),
-    ("team", "Team.toggle(true)", "Team.toggle(false)"),
+    ("members", "document.querySelector('#members-btn').click()", "document.querySelector('#members-dialog').close()"),
     ("agents", "document.querySelector('#overview-toggle').click()", "document.dispatchEvent(new KeyboardEvent('keydown', {key: 'Escape', bubbles: true})); document.querySelector('#agent-overview')?.close?.()"),
     ("approvals", "document.querySelector('#approvals-toggle').click()", "document.querySelector('#approvals-dialog')?.close?.()"),
     ("settings", "toggleSettings()", "toggleSettings()"),

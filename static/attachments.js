@@ -1,4 +1,6 @@
 // Shared attachment display and upload/download handling for chat and jobs.
+const SHARED_FILE = /^\/api\/(sharing\/[\w%.-]+|shared\/shared-[0-9a-f]{16})\/files\/[\w-]{1,128}$/;
+
 function attachmentIsImage(att) {
     return att.kind === 'image' || (!att.kind && /\.(png|jpe?g|gif|webp|bmp|svg)$/i.test(att.url || ''));
 }
@@ -11,11 +13,13 @@ function attachmentSize(size) {
 }
 
 function attachmentMarkup(att, pending = false) {
-    // Only local upload paths are links; filenames and types are untrusted labels.
-    if (!/^\/uploads\/[a-zA-Z0-9_.-]+$/.test(att.url || '')) return '';
+    // Only this server's own file paths are links; filenames and types are untrusted labels.
+    const shared = SHARED_FILE.test(att.url || '');
+    if (!shared && !/^\/uploads\/[a-zA-Z0-9_.-]+$/.test(att.url || '')) return '';
     const name = escapeHtml(att.name || 'Attachment').replace(/"/g, '&quot;');
     const url = escapeHtml(att.url);
-    if (attachmentIsImage(att)) {
+    if (shared && att.kind === 'image') return `<img data-file="${url}" alt="${name}" onclick="openSharedPicture(this)" title="${name}">`;
+    if (!shared && attachmentIsImage(att)) {
         return `<img src="${url}" alt="${name}" onclick="openImageModal('${url}')" title="${name}">`;
     }
     const filename = att.name || '';
@@ -39,6 +43,7 @@ function createAttachmentPreview(att, onRemove) {
     const wrap = document.createElement('div');
     wrap.className = 'attachment-preview';
     wrap.innerHTML = attachmentMarkup(att, true);
+    loadPictures(wrap);
     const remove = document.createElement('button');
     remove.type = 'button';
     remove.className = 'attachment-remove';
@@ -48,6 +53,42 @@ function createAttachmentPreview(att, onRemove) {
     remove.addEventListener('click', onRemove);
     wrap.appendChild(remove);
     return wrap;
+}
+
+// Pictures of a shared channel need the page's key, so an <img> cannot ask for them itself. They are fetched when
+// they come near the screen and stay in memory while their channel is on the page.
+const sharedPictures = new Map();  // path -> object URL
+const pictureWatcher = new IntersectionObserver(entries => {
+    for (const { isIntersecting, target } of entries) if (isIntersecting) { pictureWatcher.unobserve(target); showSharedPicture(target); }
+}, { rootMargin: '300px' });
+
+function loadPictures(root) {
+    for (const img of root.querySelectorAll('img[data-file]')) pictureWatcher.observe(img);
+}
+
+async function showSharedPicture(img) {
+    const path = img.dataset.file;
+    try {
+        if (!sharedPictures.has(path)) {
+            const response = await fetch(path, { headers: { 'X-Session-Token': window.SESSION_TOKEN }, cache: 'no-store' });
+            const data = response.ok && await response.blob();
+            if (!data || !/^image\/(png|jpeg|gif|webp|bmp)$/.test(data.type)) throw new Error();
+            if (!sharedPictures.has(path)) sharedPictures.set(path, URL.createObjectURL(data));
+        }
+        img.src = sharedPictures.get(path);
+        return true;
+    } catch (_) {
+        img.title = `${img.alt}: can’t be shown right now. Click to try again.`;
+        return false;
+    }
+}
+
+async function openSharedPicture(img) {
+    if (img.src || await showSharedPicture(img)) openImageModal(img.src);
+}
+
+function forgetPictures(start) {
+    for (const [path, url] of sharedPictures) if (path.startsWith(start)) { URL.revokeObjectURL(url); sharedPictures.delete(path); }
 }
 
 async function downloadAttachment(event, link) {
@@ -74,17 +115,18 @@ async function downloadAttachment(event, link) {
     }
 }
 
-async function uploadAttachment(file) {
+// Without a channel: a job's file.
+async function uploadAttachment(file, channel) {
     const form = new FormData();
     form.append('file', file);
     // Multipart headers percent-escape quotes; keep the original display name.
     form.append('display_name', file.name);
-    const response = await fetch('/api/upload', {
+    const response = await fetch(channel && window.Shared?.uploadPath(channel) || '/api/upload', {
         method: 'POST', headers: { 'X-Session-Token': window.SESSION_TOKEN }, body: form,
     });
-    const data = await response.json();
-    if (!response.ok) throw new Error(data.error || 'Upload failed. Please try again.');
-    return data;
+    const data = await response.json().catch(() => ({}));
+    if (!response.ok) throw new Error(data.error || (typeof data.detail === 'string' && data.detail) || 'Upload failed. Please try again.');
+    return data.file ? Shared.file(channel, data.file) : data;
 }
 
 async function uploadFiles(files, job = false) {
@@ -95,4 +137,16 @@ async function uploadFiles(files, job = false) {
         if (error) errors.push(error);
     }
     document.getElementById(job ? 'job-attachment-status' : 'attachment-status').textContent = errors.join(' ');
+}
+
+// The paperclip: the same picker for the chat and for a job.
+function pickFiles(job = false) {
+    const pick = document.getElementById('attach-file');
+    pick.onchange = () => {
+        const files = [...pick.files];
+        pick.value = '';
+        if (files.length) uploadFiles(files, job);
+        document.getElementById(job ? 'jobs-conv-input-text' : 'input').focus();
+    };
+    pick.click();
 }

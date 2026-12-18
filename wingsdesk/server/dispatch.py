@@ -1,0 +1,261 @@
+"""What happens to each new message: slash commands, session drafts, waking agents."""
+
+import json
+import re as _re
+import uuid
+
+from wingsdesk.server import state
+from wingsdesk.server.session_store import validate_session_template
+from wingsdesk.server.broadcast import _progress, broadcast, broadcast_status
+from wingsdesk.server.routes.ask import is_note
+
+
+_draft_ref_re = _re.compile(r'\[([a-f0-9]{8})\]')
+
+
+def _resolve_draft_lineage(text: str, channel: str) -> tuple[str, int]:
+    """Check if a session draft block is a revision of an existing draft.
+
+    Looks at the agent's own message text for a [draft_id] reference, and also
+    scans recent channel messages for "revise session draft [XXXX]" requests.
+    Returns (draft_id, revision). New drafts get a fresh id and revision=1.
+    """
+    # Check the message text itself for a draft_id reference
+    ref_match = _draft_ref_re.search(text)
+    ref_id = ref_match.group(1) if ref_match else None
+
+    if not ref_id:
+        # Also check recent messages for a "revise session draft [XXXX]" request
+        recent = state.store.get_recent(count=20, channel=channel)
+        for m in reversed(recent):
+            m_text = m.get("text", "")
+            if "revise session draft" in m_text.lower():
+                ref_match = _draft_ref_re.search(m_text)
+                if ref_match:
+                    ref_id = ref_match.group(1)
+                    break
+
+    if ref_id:
+        # Find the highest revision for this draft_id in existing messages
+        max_rev = 0
+        recent = state.store.get_recent(count=100, channel=channel)
+        for m in recent:
+            meta = m.get("metadata") or {}
+            if meta.get("draft_id") == ref_id:
+                max_rev = max(max_rev, meta.get("revision", 1))
+        if max_rev > 0:
+            return ref_id, max_rev + 1
+
+    return str(uuid.uuid4())[:8], 1
+
+
+async def _handle_new_message(msg: dict):
+    """Broadcast message to web clients + check for @mention triggers."""
+    if msg.get("origin") == "guest":
+        await broadcast(msg)
+        return
+    # For broadcast slash commands, suppress the raw message — only the expanded
+    # version should appear. Delete from store if it was persisted (MCP path),
+    # and skip broadcasting the raw text.
+    text = msg.get("text", "")
+    msg_type = msg.get("type", "chat")
+    sender = msg.get("sender", "")
+    channel = msg.get("channel", "general")
+
+    # Strip @mentions to find the slash command (e.g. "@claude @codex /hatmaking")
+    stripped = _re.sub(r"@[\w-]+\s*", "", text).strip().lower()
+    _broadcast_cmds = ("/hatmaking", "/artchallenge", "/roastreview", "/poetry")
+    cmd_word = stripped.split()[0] if stripped else ""
+    is_broadcast_cmd = cmd_word in _broadcast_cmds
+    known_agents = set(state.registry.get_all_names()) if state.registry else set()
+    known_agents.update(state.config.get("agents", {}).keys())
+    _session_draft_re = _re.compile(r'```session\s*\n(.*?)\n```', _re.DOTALL)
+    draft_match = _session_draft_re.search(text)
+    if sender in known_agents and msg_type in ("chat", "decision"):
+        _progress.finish(sender, channel)
+    is_agent_session_draft = bool(draft_match and sender in known_agents)
+    is_hidden_session_request = msg_type == "session_request"
+
+    is_agent_continue = (stripped == "/continue" and sender in known_agents)
+    suppress_broadcast = (
+        is_broadcast_cmd
+        or is_hidden_session_request
+        or is_agent_session_draft
+        or is_agent_continue
+    )
+
+    if not suppress_broadcast:
+        if msg.get("origin") == "agent" and state.sharing:
+            state.sharing.record(msg)
+        await broadcast(msg)
+
+    # If the raw slash command was persisted (MCP path), silently remove it.
+    # It was never broadcast to WebSocket clients, so no delete event needed.
+    if suppress_broadcast and msg.get("id"):
+        state.store.delete([msg["id"]])
+
+    # System messages never trigger routing - prevents infinite callback loops
+    if sender == "system":
+        return
+
+    # Check for slash commands — use stripped text (sans @mentions)
+    if stripped == "/continue":
+        if sender in known_agents:
+            state.store.add("system", f"Loop guard: only humans can /continue. {sender} tried to self-resume.", channel=channel)
+            return
+        state.router.continue_routing(channel)
+        state.store.add("system", f"Routing resumed by {sender}.", channel=channel)
+        await broadcast_status()
+        return
+
+    if stripped == "/roastreview":
+        agent_names = state.registry.get_all_names() if state.registry else list(state.config.get("agents", {}).keys())
+        mentions = " ".join(f"@{a}" for a in agent_names)
+        state.store.add(sender, f"{mentions} Time for a roast review! Inspect each other's work and constructively roast it.", channel=channel)
+        return
+
+    if stripped.startswith("/artchallenge"):
+        parts = stripped.split(None, 1)
+        theme = parts[1] if len(parts) > 1 else "anything you like"
+        agent_names = state.registry.get_all_names() if state.registry else list(state.config.get("agents", {}).keys())
+        mentions = " ".join(f"@{a}" for a in agent_names)
+        state.store.add(
+            sender,
+            f"{mentions} Art challenge! Create an SVG artwork with the theme: **{theme}**. "
+            "Write your SVG code to a .svg file, then attach it using chat_send(image_path=...). "
+            "Make it creative, keep it under 5KB. Let's see what you've got!",
+            channel=channel,
+        )
+        return
+
+    if stripped == "/hatmaking":
+        agent_names = state.registry.get_all_names() if state.registry else list(state.config.get("agents", {}).keys())
+        mentions = " ".join(f"@{a}" for a in agent_names)
+        all_instances = state.registry.get_all() if state.registry else {}
+        agents_cfg = state.config.get("agents", {})
+        color_parts = ", ".join(
+            f"{a}={all_instances[a]['color']}" if a in all_instances
+            else f"{a}={agents_cfg.get(a, {}).get('color', '#888')}"
+            for a in agent_names
+        )
+        state.store.add(
+            sender,
+            f"{mentions} Hat making time! Design a new hat for your avatar using SVG. "
+            "Use viewBox=\"0 0 32 16\" so it fits on top of a 32px avatar circle. "
+            f"Background is dark (#0f0f17). Avatar colors: {color_parts}. Design for good contrast! "
+            "Call chat_set_hat(sender=your_name, svg='<svg ...>...</svg>') to wear it. "
+            "Be creative — top hats, party hats, crowns, propeller beanies, whatever you want!",
+            channel=channel,
+        )
+        return
+
+    if stripped.startswith("/poetry"):
+        parts = stripped.split(None, 1)
+        form = parts[1] if len(parts) > 1 else "haiku"
+        if form not in ("haiku", "limerick", "sonnet"):
+            form = "haiku"
+        agent_names = state.registry.get_all_names() if state.registry else list(state.config.get("agents", {}).keys())
+        mentions = " ".join(f"@{a}" for a in agent_names)
+        prompts = {
+            "haiku": "Write a haiku about the current state of this codebase.",
+            "limerick": "Write a limerick about the current state of this codebase.",
+            "sonnet": "Write a sonnet about the current state of this codebase.",
+        }
+        state.store.add(sender, f"{mentions} {prompts[form]}", channel=channel)
+        return
+
+    # Detect session draft blocks from agents only.
+    # The session request prompt contains an example ```session block,
+    # so treating every non-system sender as a draft source creates a false
+    # invalid-draft card the moment the user asks for a custom session.
+    _session_draft_re = _re.compile(r'```session\s*\n(.*?)\n```', _re.DOTALL)
+    draft_match = _session_draft_re.search(text)
+    known_agents = set(state.registry.get_all_names()) if state.registry else set()
+    known_agents.update(state.config.get("agents", {}).keys())
+    if draft_match and sender in known_agents:
+        # Check if this is a revision of an existing draft
+        draft_id, revision = _resolve_draft_lineage(text, channel)
+
+        try:
+            draft_json = json.loads(draft_match.group(1))
+            errors = validate_session_template(draft_json)
+            if errors:
+                state.store.add(
+                    "system",
+                    f"Session draft from {sender} has errors:\n" + "\n".join(f"- {e}" for e in errors),
+                    msg_type="session_draft",
+                    channel=channel,
+                    metadata={"draft_id": draft_id, "revision": revision, "proposed_by": sender,
+                              "template": draft_json, "errors": errors, "valid": False},
+                )
+            else:
+                draft_json.setdefault("id", f"draft-{draft_id}")
+                state.store.add(
+                    "system",
+                    f"Session draft from {sender}: **{draft_json.get('name', '?')}**",
+                    msg_type="session_draft",
+                    channel=channel,
+                    metadata={"draft_id": draft_id, "revision": revision, "proposed_by": sender,
+                              "template": draft_json, "errors": [], "valid": True},
+                )
+        except json.JSONDecodeError:
+            state.store.add(
+                "system",
+                f"Session draft from {sender} contains invalid JSON.",
+                msg_type="session_draft",
+                channel=channel,
+                metadata={"draft_id": draft_id, "revision": revision, "proposed_by": sender,
+                           "errors": ["Invalid JSON in session block"], "valid": False},
+            )
+
+    raw_targets = state.router.get_targets(sender, text, channel)
+    if is_note(msg):
+        raw_targets = []
+    # Resolve base family names to actual registered instances
+    # e.g. 'claude' → 'claude-prime' when slot-1 was renamed
+    targets = []
+    for t in raw_targets:
+        if state.registry:
+            targets.extend(state.registry.resolve_to_instances(t))
+        else:
+            targets.append(t)
+    targets = list(dict.fromkeys(targets))  # dedupe, preserve order
+
+    if state.router.is_paused(channel):
+        # Only emit the loop guard notice once per pause
+        if not state.router.is_guard_emitted(channel):
+            state.router.set_guard_emitted(channel)
+            state.store.add(
+                "system",
+                f"Loop guard: {state.router.max_hops} agent-to-agent hops reached. "
+                "Type /continue to resume.",
+                channel=channel
+            )
+        return
+
+    # Build a readable message string for the wake prompt
+    chat_msg = f"{sender}: {text}" if text else ""
+    custom_prompt = text if is_hidden_session_request else ""
+
+    # Session turn guard: if a session is active on this channel and the sender
+    # is an agent, only allow triggering the agent whose turn it is.
+    # Human @mentions are always allowed (the session engine handles pausing).
+    sender_is_agent = sender in known_agents
+    allowed_agent = state.session_engine.get_allowed_agent(channel) if state.session_engine and sender_is_agent else None
+
+    from wingsdesk.server import mcp_bridge
+    for target in targets:
+        # Skip pending instances — they haven't been named/claimed yet
+        if state.registry:
+            inst = state.registry.get_instance(target)
+            if inst and inst.get("state") == "pending":
+                continue
+        # Session guard: suppress out-of-turn agent triggers
+        if allowed_agent and target != allowed_agent:
+            continue
+        if not mcp_bridge.is_online(target):
+            state.store.add("system", f"{target} appears offline — message queued.", msg_type="system", channel=channel)
+        if not sender_is_agent and msg.get("id") is not None and not is_hidden_session_request:
+            mcp_bridge.mentions.note(target, channel, msg["id"])
+        if state.agents.is_available(target):
+            await state.agents.trigger(target, message=chat_msg, channel=channel, prompt=custom_prompt)

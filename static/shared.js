@@ -1,0 +1,852 @@
+/* Shared channels: the "+" menu, joining with an invite, the line above the chat with the members,
+ * inviting people, and the channels other people host.
+ *
+ * A joined channel is a normal channel whose name is its key ("shared-" + 16 hex digits, never a valid
+ * local name), so tabs, unread counts and the timeline work as for any other. appendMessage asks who()
+ * who wrote a message from another computer. Their names and text are untrusted.
+ *
+ * Messages, members and files of a joined channel live on the host's computer: this file keeps them in
+ * memory only. The one thing saved here is the username this person last joined with.
+ */
+(function () {
+    'use strict';
+
+    const KEY = /^shared-[0-9a-f]{16}$/;
+    const NAME_KEY = 'wingsdesk-shared-name';
+    const USERNAME = /^[a-z0-9][a-z0-9_-]{0,31}$/i;
+    const USERNAME_RULE = 'Use 1 to 32 letters, digits, _ or -, starting with a letter or digit.';
+    const PAGE = 100;
+    const $ = id => document.getElementById(id);
+    const ICON = '<svg class="shared-icon" width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" aria-hidden="true"><circle cx="6" cy="5.5" r="2.5"/><path d="M1.5 13.5c.3-2.7 2-4.2 4.5-4.2s4.2 1.5 4.5 4.2M10.5 3.2a2.5 2.5 0 0 1 0 4.6M12.3 9.8c1.3.6 2 1.8 2.2 3.7"/></svg>';
+
+    const joined = new Map();   // key -> channel as GET /api/shared gives it
+    const views = new Map();    // key -> {loaded, loading, more, error}
+    let hosted = new Map();     // local channel name -> what GET /api/sharing says about it
+    let canJoin = false, canHost = false;
+    let known = false;          // the list of joined channels has arrived at least once
+    let unsent = null, sending = false;
+
+    const is = name => KEY.test(name || '');
+    const view = key => views.get(key) || views.set(key, {}).get(key);
+    const label = name => joined.get(name)?.channel ?? (is(name) ? 'shared channel' : name);
+    const possessive = name => name + '’s';
+
+    // --- Requests ---
+
+    async function ask(method, path, body) {
+        let response;
+        try {
+            response = await fetch(path, {
+                method, cache: 'no-store',
+                headers: { 'X-Session-Token': window.SESSION_TOKEN, ...(body ? { 'Content-Type': 'application/json' } : {}) },
+                body: body && JSON.stringify(body),
+            });
+        } catch (_) {
+            throw Object.assign(new Error('WingsDesk does not answer. Try again in a moment.'), { status: 0 });
+        }
+        const data = await response.json().catch(() => ({}));
+        if (response.ok) return data;
+        const text = [data.error, data.detail].find(t => typeof t === 'string');
+        throw Object.assign(new Error(text || 'That did not work. Try again in a moment.'), { status: response.status, data });
+    }
+    const missing = error => [403, 404, 405].includes(error.status);
+
+    // --- Small element helpers ---
+
+    function el(tag, cls, text) {
+        const e = document.createElement(tag);
+        if (cls) e.className = cls;
+        if (text != null) e.textContent = text;
+        return e;
+    }
+    function button(text, onclick, cls = '') {
+        const b = el('button', cls, text);
+        b.type = 'button';
+        b.onclick = onclick;
+        return b;
+    }
+    function html(text) {
+        const box = document.createElement('template');
+        box.innerHTML = text;
+        return box.content;
+    }
+
+    // --- People, and who wrote a message ---
+
+    const base = channel => is(channel) ? `/api/shared/${channel}` : `/api/sharing/${encodeURIComponent(channel)}`;
+    const pictureOf = (channel, id) => `${base(channel)}/avatars/${encodeURIComponent(id)}`;
+
+    function face({ id, name, agent, external, picture }) {
+        const badge = external ? '<span class="away-badge" title="From another computer"></span>' : '';
+        return `<div class="avatar-wrap"><div class="avatar" style="background-color: ${agent ? getColor(name) : People.color(id)}">`
+            + `${agent ? getAvatarSvg(name) : People.avatar({ name, picture })}</div>${badge}</div>`;
+    }
+
+    /** For a message from another computer: how to show its author. Null for this computer's own messages. */
+    function who(msg) {
+        const channel = joined.get(msg.channel);
+        if (!is(msg.channel) && msg.origin !== 'guest') return null;
+        const agent = msg.kind === 'agent', me = channel?.me.member_id;
+        const self = !agent && !!channel && msg.member_id === me;
+        const owner = agent && channel?.members.find(m => m.member_id === msg.owner_member_id);
+        return {
+            self, color: self ? 'var(--user-color)' : agent ? getColor(msg.sender) : People.color(msg.member_id),
+            avatar: self ? '' : face({ id: msg.member_id, name: msg.sender, agent, external: !owner || owner.member_id !== me,
+                picture: pictureOf(msg.channel, msg.member_id) }),
+            note: owner ? possessive(owner.name) : '',
+        };
+    }
+
+    /** Text from another computer: no pictures loaded from the web by itself, no links into this computer's files. */
+    function safeText(text) {
+        const holder = el('div');
+        holder.append(html(text));
+        for (const img of holder.querySelectorAll('img')) {
+            const link = el('a', '', img.alt || img.getAttribute('src') || 'picture');
+            if (img.hasAttribute('src')) Object.assign(link, { href: img.getAttribute('src'), target: '_blank', rel: 'noopener' });
+            img.replaceWith(link);
+        }
+        for (const a of holder.querySelectorAll('a.file-link')) a.replaceWith(a.textContent);
+        return holder.innerHTML;
+    }
+
+    function members(name = activeChannel) {
+        const c = joined.get(name), people = [], agents = [];
+        const add = (m, host, you) => {
+            people.push({ id: m.member_id, name: m.name, you, host, external: !you, picture: you ? People.OWN : pictureOf(name, m.member_id) });
+            for (const a of m.agents || []) agents.push({ name: a, agent: true, owner: m.name, external: !you });
+        };
+        if (c) {
+            // Just after joining, or with the host away since the start, the list has not arrived: these two are known.
+            const known = c.members.length || c.status === 'removed' ? c.members
+                : [{ member_id: 'owner', name: c.owner, role: 'owner' }, { ...c.me, role: 'member' }];
+            for (const m of known) add(m, m.role === 'owner', m.member_id === c.me.member_id);
+            return { people, agents };
+        }
+        people.push({ id: 'owner', name: username, you: true, host: hosted.has(name), picture: People.OWN });
+        for (const [key, a] of Object.entries(agentConfig)) agents.push({ name: key, label: a.label || key, agent: true });
+        for (const m of hosted.get(name)?.members || []) if (m.role !== 'owner') add(m, false, false);
+        return { people, agents };
+    }
+    function updatePictures(name, list) {
+        for (const m of list) if (m.member_id !== joined.get(name)?.me.member_id) People.setPicture(pictureOf(name, m.member_id), m.avatar_rev);
+    }
+
+    /** For the @ list: the other people here, and in a joined channel its agents. */
+    function mentions() {
+        const { people, agents } = members();
+        return [...people.filter(m => !m.you), ...(is(activeChannel) ? agents : [])]
+            .map(m => ({ name: m.name, label: m.owner ? `${m.name} (${possessive(m.owner)})` : m.name, avatar: face(m) }));
+    }
+
+    // --- Messages of a joined channel, in the normal timeline ---
+
+    const rows = key => [...document.querySelectorAll('#messages > *, #history-older > *')].filter(e => e.dataset.channel === key);
+    const number = id => Number(String(id).split('-').pop());
+
+    const file = (channel, f) => ({ file_id: f.file_id, name: String(f.name || 'File'), size: f.size,
+        kind: f.kind === 'image' ? 'image' : 'file', url: `${base(channel)}/files/${f.file_id}` });
+
+    function local(key, m) {
+        return {
+            id: `${key}-${m.id}`, channel: key, type: m.kind === 'system' ? 'system' : 'chat', kind: m.kind,
+            sender: String(m.sender), text: String(m.text), timestamp: m.timestamp,
+            time: /^[\d:]{4,8}$/.test(m.time) ? m.time : '', member_id: m.member_id, owner_member_id: m.owner_member_id,
+            reply_to: Number.isSafeInteger(m.reply_to) ? `${key}-${m.reply_to}` : null,
+            attachments: (Array.isArray(m.attachments) ? m.attachments : []).map(f => file(key, f)),
+        };
+    }
+
+    function add(key, m, options) {
+        if (!Number.isSafeInteger(m.id) || $(`message-${key}-${m.id}`)) return;
+        appendMessage(local(key, m), options);
+        const row = $(`message-${key}-${m.id}`);
+        // My own message can arrive before an earlier one from somebody else.
+        let before = null;
+        for (let e = row.previousElementSibling; e; e = e.previousElementSibling) {
+            if (e.dataset.channel !== key || !e.dataset.id) continue;
+            if (number(e.dataset.id) < m.id) break;
+            before = e;
+        }
+        before?.before(row);
+    }
+
+    function prepend(key, messages) {
+        const box = document.createDocumentFragment(), days = lastMessageDates;
+        lastMessageDates = {};
+        historyBatchRows = new Map();
+        for (const m of messages) {
+            if (Number.isSafeInteger(m.id) && !$(`message-${key}-${m.id}`)) appendMessage(local(key, m), { history: true, container: box });
+        }
+        historyBatchRows = null;
+        const lastDay = lastMessageDates[key];
+        lastMessageDates = days;
+        if (!box.childElementCount) return;
+        let first = rows(key)[0];
+        if (first?.classList.contains('date-divider') && first.dataset.date === lastDay) {
+            first.remove();
+            first = rows(key)[0];
+        }
+        if (!first) {
+            if (lastDay) lastMessageDates[key] = lastDay;
+            $('messages').append(box);
+            return;
+        }
+        const timeline = $('timeline'), was = first.getBoundingClientRect().top;
+        first.before(box);
+        const moved = first.getBoundingClientRect().top - was;
+        if (key === activeChannel && !autoScroll && moved) timeline.scrollTo({ top: timeline.scrollTop + moved, behavior: 'instant' });
+    }
+
+    function clearRows(key) {
+        for (const row of rows(key)) row.remove();
+        delete lastMessageDates[key];
+        forgetPictures(base(key) + '/files/');
+    }
+    function forget(key) {
+        clearRows(key);
+        views.delete(key);
+    }
+
+    async function load(key) {
+        const v = view(key), channel = joined.get(key);
+        if (v.loading || !channel || channel.status === 'removed') return;
+        v.loading = true;
+        render();
+        try {
+            const page = await ask('GET', `/api/shared/${key}/messages?limit=${PAGE}`);
+            if (views.get(key) !== v) return;
+            let have = rows(key).filter(e => e.dataset.id).map(e => number(e.dataset.id));
+            // After a long break the newest page may not reach the messages already here: start again.
+            if (have.length && page.more && page.messages[0]?.id > Math.max(...have)) { clearRows(key); have = []; }
+            if (have.length) for (const m of page.messages) add(key, m, { history: true });
+            else prepend(key, page.messages);
+            if (!v.loaded || !have.length) v.more = page.more;
+            v.loaded = true;
+            v.error = '';
+            if (v.welcome) welcome(key);
+            if (key === activeChannel) {
+                fillVisibleHistory();
+                if (autoScroll) scrollToBottom(true);
+            }
+        } catch (error) {
+            v.error = error.message;
+        } finally {
+            v.loading = false;
+            render();
+        }
+    }
+
+    async function loadOlder() {
+        const key = activeChannel, v = views.get(key), timeline = $('timeline');
+        if (!is(key) || !v?.loaded || !v.more || v.loading || timeline.scrollTop > timeline.clientHeight) return;
+        const parked = olderHistoryBox();
+        if (parked && [...parked.children].some(isActiveRow)) return;  // those come first
+        const first = rows(key).find(e => e.dataset.id);
+        if (!first) return;
+        v.loading = true;
+        try {
+            const page = await ask('GET', `/api/shared/${key}/messages?limit=${PAGE}&before=${number(first.dataset.id)}`);
+            if (views.get(key) !== v) return;
+            prepend(key, page.messages);
+            v.more = page.more && page.messages.length > 0;
+        } catch (_) { /* scrolling again asks again */ } finally { v.loading = false; }
+    }
+
+    function welcome(key) {
+        view(key).welcome = false;
+        const row = el('div', 'message system-msg');
+        row.dataset.channel = key;
+        row.append(el('span', 'msg-text', 'You joined. You can see messages since sharing started.'));
+        row.style.display = key === activeChannel ? '' : 'none';
+        $('messages').append(row);
+    }
+
+    function receive({ key, messages }) {
+        const channel = joined.get(key);
+        if (!channel || !Array.isArray(messages)) return;
+        const v = view(key), others = messages.filter(m => m.member_id !== channel.me.member_id || m.kind === 'agent');
+        if (others.length && soundEnabled && !document.hasFocus()) playNotificationSound('');
+        if (v.loaded || v.loading) {
+            for (const m of messages) add(key, m);
+        } else if (key !== activeChannel && others.length) {
+            channelUnread[key] = (channelUnread[key] || 0) + others.length;  // read from the host when opened
+            renderChannelTabs();
+        }
+    }
+
+    /** Messages of the open channel that are on the page, newest first. */
+    function search(text) {
+        const wanted = text.toLowerCase(), hits = [];
+        if (!wanted) return hits;
+        for (const row of rows(activeChannel).reverse()) {
+            const said = row.dataset.rawText;
+            if (said === undefined) continue;
+            const sender = row.querySelector('.msg-sender').textContent;
+            const files = [...row.querySelectorAll('.msg-attachments [title]')].map(f => f.alt || f.dataset.name).join(' ');
+            const all = `${said} ${files}`, at = all.toLowerCase().indexOf(wanted);
+            if (at < 0 && !sender.toLowerCase().includes(wanted)) continue;
+            hits.push({ row: row.dataset.id, channel: label(activeChannel), sender, when: row.querySelector('.msg-time').textContent,
+                excerpt: all.slice(Math.max(0, at - 60), Math.max(0, at) + 140) });
+        }
+        return hits;
+    }
+
+    // --- Which channels there are ---
+
+    function setJoined(list) {
+        const next = new Map();
+        for (const c of Array.isArray(list) ? list : []) if (is(c.key) && c.me && Array.isArray(c.members)) next.set(c.key, c);
+        for (const [key, old] of joined) {
+            if (!next.has(key)) { forget(key); delete channelUnread[key]; }
+            else if (next.get(key).status === 'removed' && old.status !== 'removed') forget(key);
+        }
+        joined.clear();
+        for (const [key, c] of next) joined.set(key, c);
+        known = true;
+        for (const [key, c] of joined) updatePictures(key, c.members);
+        if (is(activeChannel) && !joined.has(activeChannel)) switchChannel('general');
+        else if (joined.has(activeChannel) && !view(activeChannel).loaded) load(activeChannel);
+        renderChannelTabs();
+        render();
+    }
+
+    async function refreshHosted() {
+        try {
+            const { channels } = await ask('GET', '/api/sharing');
+            hosted = new Map(channels.filter(c => c.shared).map(c => [c.channel, c]));
+            canHost = true;
+        } catch (error) {
+            if (missing(error)) canHost = false;
+            return;
+        }
+        for (const [name, c] of hosted) updatePictures(name, c.members.filter(m => m.role !== 'owner'));
+        renderChannelTabs();
+        render();
+        shareLines();
+        $('members-dialog')?.redraw?.();
+    }
+
+    /** At every connection: what was missed while disconnected is read again. */
+    async function refresh() {
+        refreshHosted();
+        try {
+            const { channels } = await ask('GET', '/api/shared');
+            canJoin = true;
+            const before = [...views].filter(([, v]) => v.loaded).map(([key]) => key);
+            setJoined(channels);
+            for (const key of before) load(key);
+        } catch (error) {
+            if (missing(error)) { canJoin = false; setJoined([]); }
+        }
+    }
+
+    /** The host's own timeline: the point from which people who join can read. */
+    function shareLines() {
+        if (historyLoading) return void setTimeout(shareLines, 300);
+        const lines = new Map([...document.querySelectorAll('.shared-from')].map(e => [e.dataset.channel, e]));
+        for (const [name, line] of lines) if (!hosted.has(name)) line.remove();
+        for (const [name, info] of hosted) {
+            if (!Number.isFinite(info.shared_from)) continue;
+            const messages = rows(name).filter(e => e.dataset.id);
+            const at = messages.find(e => Number(e.dataset.id) >= info.shared_from);
+            // Without an earlier message on the page the start may lie further back: no line then.
+            if (at && at === messages[0] && !lines.has(name)) continue;
+            const line = lines.get(name) || el('div', 'shared-from');
+            if (!line.firstChild) line.append(html(ICON), el('span', '', 'Shared from here'));
+            line.dataset.channel = name;
+            line.style.display = name === activeChannel ? '' : 'none';
+            if (at) at.before(line);
+            else if (messages.length) messages[messages.length - 1].after(line);
+            else if (!line.isConnected) $('messages').append(line);
+        }
+    }
+
+    // --- Channel list, the line above the chat, and the composer ---
+
+    function tooltip(name) {
+        const c = joined.get(name), h = hosted.get(name);
+        if (c) return `#${c.channel} · ${c.status === 'removed' ? 'You no longer have access' : 'Hosted by ' + c.owner}`;
+        if (!h) return '#' + name;
+        const others = h.members.length - 1;
+        return `#${name} · Shared by you with ${others === 1 ? '1 person' : others + ' people'}`;
+    }
+
+    /** Adds the shared icon to a tab or sidebar row. */
+    function mark(row, name) {
+        row.title = tooltip(name);
+        if (joined.has(name) || hosted.has(name)) row.firstElementChild.after(html(ICON));
+    }
+
+    const uploadPath = channel => is(channel) || hosted.has(channel) ? base(channel) + '/upload' : '/api/upload';
+    /** False when a waiting file was uploaded for another channel: people here could not open it. */
+    function filesFit(files) {
+        const start = uploadPath(activeChannel) === '/api/upload' ? '/uploads/' : base(activeChannel) + '/files/';
+        if (files.every(f => f.url.startsWith(start))) return true;
+        $('attachment-status').textContent = 'These files were added for another channel. Remove them and attach them here.';
+        return false;
+    }
+
+    function render() {
+        const input = $('input'), head = $('channel-head');
+        const c = joined.get(activeChannel), inJoined = is(activeChannel), removed = c?.status === 'removed';
+        const own = hosted.has(activeChannel);
+        $('channel-head-name').textContent = '# ' + label(activeChannel);
+        head.title = tooltip(activeChannel);
+        $('channel-head-icon').hidden = !c && !own;
+        $('channel-head-by').textContent = c ? 'Hosted by ' + c.owner : '';
+        const { people, agents } = members(), all = [...people, ...agents];
+        const faces = all.slice(0, 4).map(face).join('');
+        if (render.faces !== faces) $('members-faces').innerHTML = render.faces = faces;
+        $('members-count').textContent = all.length;
+        $('members-btn').setAttribute('aria-label', `Members: ${all.length}`);
+        $('members-btn').hidden = inJoined && (!c || removed);
+        $('invite-btn').hidden = !own;
+
+        document.body.classList.toggle('in-joined-channel', inJoined);
+        if (!inJoined) _syncClearChatWidth();  // Send is narrower in a joined channel
+        const note = $('shared-note'), away = c?.status === 'offline';
+        note.hidden = !c;
+        $('shared-forget').hidden = !removed;
+        const text = !c ? '' : removed ? `You no longer have access to this channel. ${c.owner} removed you or closed it.`
+            : away ? `${possessive(c.owner)} computer can’t be reached right now. What you write stays in the box until it is sent.`
+                : 'Commands, sessions, jobs and scheduled messages work only in your own channels.';
+        if ($('shared-note-text').textContent !== text) $('shared-note-text').textContent = text;
+        note.classList.toggle('problem', !!(removed || away));
+
+        render.placeholder ??= input.dataset.placeholder || input.placeholder;
+        input.dataset.placeholder = inJoined ? `Message #${label(activeChannel)}` : render.placeholder;
+        if (!input.classList.contains('slash-hint-active')) input.placeholder = input.dataset.placeholder;
+        input.disabled = $('attach-btn').disabled = removed;
+        $('sender-label').textContent = c ? c.me.name : username;
+        const empty = $('empty-chat'), v = views.get(activeChannel);
+        render.empty ??= empty.innerHTML;
+        if (!inJoined) empty.innerHTML = render.empty;
+        else empty.textContent = removed ? '' : v?.loading || !v ? 'Loading messages…' : v.error || 'No messages since sharing started.';
+    }
+
+    /** True, with the reason shown, when the open channel is one someone else hosts. */
+    function blocked(what) {
+        if (!is(activeChannel)) return false;
+        showToast(`${what} work only in your own channels. #${label(activeChannel)} is hosted by ${joined.get(activeChannel)?.owner || 'someone else'}.`);
+        return true;
+    }
+
+    // --- Sending ---
+
+    async function send(text) {
+        const key = activeChannel, channel = joined.get(key), input = $('input'), status = $('attachment-status');
+        if (sending || !channel || channel.status === 'removed' || !filesFit(pendingAttachments)) return;
+        if (/^\/(status|usage|compact|stop|exit|switch)\b/i.test(text) || composerCommand(text)) { blocked('Commands'); return; }
+        const body = { text }, files = pendingAttachments, reply = replyingTo;
+        if (files.length) body.file_ids = files.map(f => f.file_id);
+        if (reply) body.reply_to = number(reply.id);
+        // The same message sent again after a failure keeps its number, so the host shows it once.
+        const same = JSON.stringify([key, body]);
+        if (unsent?.same !== same) unsent = { same, id: crypto.randomUUID() };
+        const draft = input.value;
+        sending = true;
+        status.textContent = '';
+        const done = beginActivity('Sending…');
+        try {
+            const { message } = await ask('POST', `/api/shared/${key}/messages`, { ...body, client_id: unsent.id });
+            unsent = null;
+            if (pendingAttachments === files) clearAttachments();
+            if (replyingTo === reply) cancelReply();
+            if (input.value === draft) input.value = '';
+            input.dispatchEvent(new Event('input', { bubbles: true }));
+            if (joined.has(key)) {
+                if (key === activeChannel) autoScroll = true;
+                add(key, message);
+            }
+        } catch (error) {
+            const reason = error.status === 502 ? `${possessive(channel.owner)} computer can’t be reached. Try again in a moment.` : error.message;
+            if (key === activeChannel) status.textContent = 'Not sent. ' + reason;
+            else showToast(`Not sent to #${channel.channel}. ${reason}`, 'error');
+        } finally {
+            done();
+            sending = false;
+            if (key === activeChannel) input.focus();
+        }
+    }
+
+    // --- The "+" menu ---
+
+    function addMenu(event) {
+        if (!canJoin) return showChannelCreateDialog();
+        const from = event.currentTarget;
+        const menu = el('div', 'help-menu');
+        menu.id = 'channel-add-menu';
+        menu.setAttribute('role', 'menu');
+        const close = back => {
+            menu.remove();
+            from.setAttribute('aria-expanded', 'false');
+            document.removeEventListener('pointerdown', outside, true);
+            if (back) from.focus();
+        };
+        const outside = e => { if (!menu.contains(e.target)) close(false); };
+        for (const [text, run] of [['New channel', showChannelCreateDialog], ['Join with an invite', join]]) {
+            const item = button(text, () => { close(false); run(); }, 'help-item');
+            item.setAttribute('role', 'menuitem');
+            menu.append(item);
+        }
+        menu.onkeydown = e => {
+            const items = [...menu.children], step = { ArrowDown: 1, ArrowUp: -1 }[e.key];
+            if (step) { e.preventDefault(); items[(items.indexOf(document.activeElement) + step + items.length) % items.length].focus(); }
+            if (e.key === 'Escape') { e.stopPropagation(); close(true); }
+            if (e.key === 'Tab') close(true);
+        };
+        document.body.append(menu);
+        const at = from.getBoundingClientRect();
+        menu.style.top = at.bottom + 4 + 'px';
+        menu.style.left = Math.max(8, Math.min(at.left, innerWidth - menu.offsetWidth - 8)) + 'px';
+        from.setAttribute('aria-expanded', 'true');
+        menu.firstChild.focus();
+        document.addEventListener('pointerdown', outside, true);
+    }
+
+    // --- Dialogs ---
+
+    function dialog(id, title) {
+        $(id)?.remove();
+        const d = el('dialog', 'help-dialog shared-dialog');
+        d.id = id;
+        d.setAttribute('aria-labelledby', id + '-title');
+        const top = el('div', 'help-top'), h = el('h2', '', title), x = button('×', () => d.close(), 'help-close');
+        h.id = id + '-title';
+        x.setAttribute('aria-label', 'Close');
+        top.append(h, x);
+        const body = el('div', 'help-body');
+        d.append(top, body);
+        d.addEventListener('click', e => { if (e.target === d) d.close(); });
+        d.addEventListener('close', () => d.remove());
+        document.body.append(d);
+        d.showModal();
+        return { d, body };
+    }
+    function field(text, input) {
+        const l = el('label', 'shared-field', text);
+        input.autocomplete = 'off';
+        input.spellcheck = false;
+        l.append(input);
+        return l;
+    }
+    function nameField(value) {
+        const input = el('input');
+        input.maxLength = 32;
+        input.value = USERNAME.test(value) && value.toLowerCase() !== 'user' ? value : '';
+        return input;
+    }
+    function problem() {
+        const p = el('p', 'shared-error');
+        p.setAttribute('role', 'alert');
+        return p;
+    }
+    function actions(...buttons) {
+        const box = el('div', 'help-actions');
+        box.append(...buttons);
+        return box;
+    }
+    async function during(b, work, error) {
+        if (b.disabled) return;
+        b.disabled = true;
+        error.textContent = '';
+        try { await work(); } catch (e) { error.textContent = e.message; } finally { b.disabled = false; }
+    }
+    const onEnter = (input, run) => { input.onkeydown = e => { if (e.key === 'Enter') { e.preventDefault(); run(); } }; };
+
+    function join() {
+        const { d, body } = dialog('join-dialog', 'Join with an invite');
+        let saved = '';
+        try { saved = localStorage.getItem(NAME_KEY) || ''; } catch (_) { /* storage blocked */ }
+        const invite = el('input'), name = nameField(saved || username);
+        const card = el('div', 'shared-card'), inviteError = problem(), nameError = problem(), later = el('div');
+        invite.placeholder = 'Paste the invite here';
+        later.hidden = true;
+        let shown = '', turn = 0, checking = 0, timer, nameTimer;
+
+        async function preview() {
+            clearTimeout(timer);
+            const text = invite.value.trim();
+            if (text === shown) return;
+            shown = text;
+            const mine = ++turn;
+            later.hidden = true;
+            inviteError.textContent = nameError.textContent = '';
+            if (!text) return;
+            try {
+                const found = await ask('POST', '/api/shared/preview', { invite: text });
+                if (mine !== turn || !d.isConnected) return;
+                card.replaceChildren(el('strong', '', '# ' + found.channel), el('span', '', 'Hosted by ' + found.owner));
+                go.textContent = 'Join #' + found.channel;
+                later.hidden = false;
+                name.focus();
+                name.select();
+                checkName();
+            } catch (e) {
+                if (mine === turn) { inviteError.textContent = e.message; shown = ''; }
+            }
+        }
+        function suggest(text, suggestion) {
+            nameError.textContent = text;
+            if (!USERNAME.test(suggestion || '')) return;
+            nameError.append(' ', button(`Use ${suggestion}`, () => { name.value = suggestion; nameError.textContent = ''; name.focus(); checkName(); }, 'shared-link'));
+        }
+        async function checkName() {
+            clearTimeout(nameTimer);
+            const text = name.value.trim(), mine = ++checking;
+            if (!text) return;
+            if (!USERNAME.test(text)) return void (nameError.textContent = USERNAME_RULE);
+            try {
+                const { available, reason, suggestion } = await ask('POST', '/api/shared/name', { invite: shown, name: text });
+                if (mine !== checking || available !== false) return;
+                if (reason === 'invalid') suggest(USERNAME_RULE, suggestion);
+                else suggest(reason === 'reserved' ? `${text} can’t be used as a username.` : `${text} is already used in this channel.`, suggestion);
+            } catch (_) { /* Join checks it again */ }
+        }
+        const go = button('Join', () => during(go, async () => {
+            const mine = name.value.trim();
+            if (!USERNAME.test(mine)) { name.focus(); throw new Error(USERNAME_RULE); }
+            clearTimeout(nameTimer);  // a check after joining would ask with an invite that is used up
+            checking++;
+            let channel;
+            try {
+                ({ channel } = await ask('POST', '/api/shared/join', { invite: shown, name: mine }));
+            } catch (e) {
+                if (e.data?.reason !== 'member' && [409, 422].includes(e.status)) name.select();
+                throw e;
+            }
+            try { localStorage.setItem(NAME_KEY, mine); } catch (_) { /* asked again next time */ }
+            view(channel.key).welcome = true;
+            setJoined([...[...joined.values()].filter(c => c.key !== channel.key), channel]);
+            d.close();
+            switchChannel(channel.key);
+            $('input').focus();
+        }, nameError), 'primary');
+        invite.oninput = () => { clearTimeout(timer); timer = setTimeout(preview, 250); };
+        onEnter(invite, preview);
+        name.oninput = () => { checking++; nameError.textContent = ''; clearTimeout(nameTimer); nameTimer = setTimeout(checkName, 300); };
+        onEnter(name, () => go.click());
+        later.append(card, field('Username', name), nameError, el('p', 'help-muted', 'This is how people tag you in this channel, with an @ in front.'), actions(go));
+        body.append(field('Invite', invite), inviteError, later);
+        invite.focus();
+    }
+
+    function openMembers() {
+        const name = activeChannel, c = joined.get(name);
+        const { d, body } = dialog('members-dialog', `Members of #${label(name)}`);
+        const find = el('input', 'members-find'), list = el('div', 'members-list'), error = problem(), foot = actions();
+        find.type = 'search';
+        find.placeholder = 'Find a member';
+        find.setAttribute('aria-label', 'Find a member');
+        find.oninput = draw;
+        let confirming = null;
+
+        function row(m) {
+            const line = el('div', 'member-row'), words = el('div', 'member-words');
+            words.append(el('span', 'member-name', m.label || m.name));
+            const detail = m.agent ? (m.owner ? possessive(m.owner) : 'Yours')
+                : [m.you && 'You', m.host && 'Host'].filter(Boolean).join(' · ');
+            if (detail) words.append(el('span', 'member-detail', detail));
+            line.append(html(face(m)), words);
+            if (c || !m.external || m.agent) return line;
+            if (confirming === m.id) {
+                const yes = button('Remove', () => during(yes, async () => {
+                    await ask('POST', base(name) + '/revoke', { member_id: m.id });
+                    confirming = null;
+                    await refreshHosted();
+                }, error), 'danger');
+                yes.setAttribute('aria-label', `Yes, remove ${m.name}`);
+                line.append(el('span', 'member-ask', 'Remove from this channel?'), yes, button('Cancel', () => { confirming = null; draw(); }));
+            } else {
+                const remove = button('Remove', () => { confirming = m.id; draw(); list.querySelector('.danger').focus(); });
+                remove.setAttribute('aria-label', `Remove ${m.name}`);
+                line.append(remove);
+            }
+            return line;
+        }
+        function draw() {
+            const all = members(name), wanted = find.value.trim().toLowerCase();
+            find.hidden = all.people.length + all.agents.length <= 8;
+            list.replaceChildren();
+            for (const [title, group] of [['People', all.people], ['Agents', all.agents]]) {
+                const hits = group.filter(m => `${m.label || ''} ${m.name} ${m.owner || ''}`.toLowerCase().includes(wanted));
+                if (hits.length) list.append(el('h3', '', title), ...hits.map(row));
+            }
+            if (!list.firstChild) list.append(el('p', 'help-muted', 'Nobody by that name.'));
+        }
+        draw();
+        if (c) leaveButtons(foot, c, error, d);
+        else if (canHost && name === 'general') {
+            body.append(el('p', 'help-lead', '#general stays private to you and your agents. To work with other people, make a channel for it.'));
+            foot.append(button('New shared channel', () => { d.close(); newShared(); }, 'primary'));
+        } else if (canHost) foot.append(button('Invite people', () => { d.close(); invitePeople(); }, 'primary'));
+        body.append(find, list, error, foot);
+        d.redraw = () => { if (confirming === null) draw(); };
+    }
+
+    function leaveButtons(foot, c, error, d) {
+        const confirm = (text, question, forgetIt) => {
+            const yes = button(text, () => during(yes, async () => {
+                try {
+                    await ask('POST', `/api/shared/${c.key}/leave`, forgetIt ? { forget: true } : {});
+                } catch (e) {
+                    if (!e.data?.unreachable) throw e;
+                    return confirm('Leave anyway', `${possessive(c.owner)} computer can’t be reached, so it won’t know that you left.`, true);
+                }
+                d.close();
+                setJoined([...joined.values()].filter(x => x.key !== c.key));
+                showToast(`You left #${c.channel}.`);
+            }, error), 'danger');
+            foot.replaceChildren(el('span', 'member-ask', question), yes, button('Cancel', start));
+            yes.focus();
+        };
+        const start = () => foot.replaceChildren(button('Leave channel', () =>
+            confirm('Leave', `Leave #${c.channel}? You need a new invite to come back.`)));
+        start();
+    }
+
+    /** Waits for an answer that comes over the WebSocket. */
+    async function until(ready, message) {
+        for (let i = 0; !ready(); i++) {
+            if (i > 60) throw new Error(message);
+            await new Promise(next => setTimeout(next, 50));
+        }
+    }
+
+    function newShared() {
+        const { d, body } = dialog('new-shared-dialog', 'New shared channel');
+        const name = el('input'), error = problem();
+        name.maxLength = 20;
+        name.placeholder = 'channel-name';
+        name.oninput = () => { name.value = name.value.toLowerCase().replace(/[^a-z0-9-]/g, ''); };
+        const go = button('Next', () => during(go, async () => {
+            const wanted = name.value;
+            if (!/^[a-z0-9][a-z0-9-]{0,19}$/.test(wanted)) throw new Error('Start the channel name with a letter or number.');
+            if (channelList.includes(wanted)) throw new Error(`There is already a channel called #${wanted}.`);
+            window._setPendingChannelSwitch(wanted);
+            ws.send(JSON.stringify({ type: 'channel_create', name: wanted }));
+            await until(() => activeChannel === wanted, 'The channel could not be made. Try again.');
+            d.close();
+            invitePeople();
+        }, error), 'primary');
+        onEnter(name, () => go.click());
+        body.append(field('Channel name', name), error, actions(go));
+        name.focus();
+    }
+
+    function invitePeople() {
+        const name = activeChannel, path = base(name) + '/invites';
+        const { d, body } = dialog('invite-dialog', `Invite people to #${name}`);
+        const error = problem(), uses = el('select'), time = el('select');
+        for (const [value, text] of [[1, 'One person'], [5, '5 people'], [10, '10 people'], [50, '50 people']]) uses.append(new Option(text, value));
+        for (const [value, text] of [[900, '15 minutes'], [3600, '1 hour'], [86400, '24 hours']]) time.append(new Option(text, value));
+        const link = el('input'), made = field('Invite link', link), open = el('div');
+        link.readOnly = true;
+        link.onfocus = () => link.select();
+        const limits = el('p', 'invite-limits'), words = el('span'), options = el('div', 'invite-options');
+        const change = button('Change', () => {
+            options.hidden = !options.hidden;
+            change.setAttribute('aria-expanded', String(!options.hidden));
+            if (!options.hidden) uses.focus();
+        }, 'shared-link');
+        change.setAttribute('aria-expanded', 'false');
+        options.hidden = true;
+        options.append(field('For', uses), field('Works for', time));
+        const me = username.toLowerCase() === 'user' ? nameField('') : null;
+        if (me) me.maxLength = 20;  // as in Settings
+
+        const copy = button('', () => during(copy, async () => {
+            if (me && username.toLowerCase() === 'user') {
+                const mine = me.value.trim();
+                if (!USERNAME.test(mine) || mine.toLowerCase() === 'user') { me.focus(); throw new Error('Choose a username first. ' + USERNAME_RULE); }
+                ws.send(JSON.stringify({ type: 'update_settings', data: { username: mine } }));
+                await until(() => username === mine, 'Your username could not be saved. Try again.');
+            }
+            if (made.hidden) {
+                link.value = (await ask('POST', path, { uses: Number(uses.value), expires_in: Number(time.value) })).invite;
+                made.hidden = false;
+                refreshHosted();
+                showOpen();
+            }
+            try { await copyChatContent(link.value); } catch (_) { link.focus(); throw new Error('Copying failed. Press Ctrl+C to copy the selected link.'); }
+            copy.textContent = 'Copied. Copy again';
+        }, error), 'primary');
+        const fresh = () => {  // no link on show: the next copy makes one with the limits chosen
+            words.textContent = `${uses.value === '1' ? 'Works once' : `Works for ${uses.value} people`}, for ${time.selectedOptions[0].text}.`;
+            made.hidden = true;
+            copy.textContent = 'Copy invite link';
+        };
+        uses.onchange = time.onchange = fresh;
+        fresh();
+        limits.append(words, ' ', change);
+        if (!hosted.has(name)) {
+            body.append(el('p', 'help-lead', `People you invite will see messages in #${name} from this point on, also if they join later. They won’t see older messages or your other channels.`));
+        }
+        if (me) body.append(field('Your username', me), el('p', 'help-muted', 'People in the channel see it and tag you with it.'));
+        body.append(made, actions(copy), limits, options, error, open);
+
+        async function showOpen() {
+            let invites;
+            try { ({ invites } = await ask('GET', path)); } catch (_) { return; }  // the list is extra
+            if (!invites?.length) return void open.replaceChildren();
+            open.replaceChildren(el('h3', '', 'Open invites'), ...invites.map(i => {
+                const ends = new Date(i.expires_at * 1000).toLocaleString([], { weekday: 'short', hour: '2-digit', minute: '2-digit' });
+                const line = el('div', 'member-row');
+                const cancel = button('Cancel', () => during(cancel, async () => {
+                    await ask('DELETE', `${path}/${encodeURIComponent(i.id)}`);
+                    fresh();
+                    await showOpen();
+                }, error));
+                cancel.setAttribute('aria-label', `Cancel the invite that works until ${ends}`);
+                line.append(el('span', 'member-words', `${i.uses_left === 1 ? 'One person' : i.uses_left + ' people'} can still join, until ${ends}`), cancel);
+                return line;
+            }));
+        }
+        if (hosted.has(name)) showOpen();
+        (me || copy).focus();
+    }
+
+    // --- Start ---
+
+    function init() {
+        $('channel-head-icon').append(html(ICON));
+        $('members-btn').onclick = openMembers;
+        $('invite-btn').onclick = invitePeople;
+        $('shared-forget').onclick = async () => {
+            const key = activeChannel;
+            try { await ask('POST', `/api/shared/${key}/leave`, { forget: true }); } catch (e) { return showToast(e.message, 'error'); }
+            setJoined([...joined.values()].filter(c => c.key !== key));
+        };
+        $('timeline').addEventListener('scroll', loadOlder, { passive: true });
+
+        const soon = () => queueMicrotask(render);  // after chat.js has taken the same event in
+        for (const type of ['agents', 'settings', 'base_colors']) Hub.on(type, soon);
+        Hub.on('shared_channels', e => { canJoin = true; setJoined(e.channels); $('members-dialog')?.redraw?.(); });
+        Hub.on('shared_messages', receive);
+        Hub.on('shared_removed', ({ key, ids }) => { for (const id of ids || []) $(`message-${key}-${Number(id)}`)?.remove(); });
+        Hub.on('channel_renamed', refreshHosted);
+        Hub.on('message', ({ data }) => {
+            const info = hosted.get(data?.channel);
+            if (data?.origin === 'guest' && !info?.members.some(m => m.member_id === data.member_id)) refreshHosted();
+        });
+        Hub.on('clear', e => queueMicrotask(() => {
+            if (!e.channel) { views.clear(); if (is(activeChannel)) load(activeChannel); }
+            shareLines();
+        }));
+        Store.watch('activeChannel', name => {
+            $('attachment-status').textContent = '';
+            if (replyingTo && (is(name) || is(String(replyingTo.id).replace(/-\d+$/, '')))) cancelReply();
+            if (is(name)) {
+                closeSchedulePopover();
+                if (known && !view(name).loaded) load(name);
+            } else if (hosted.has(name)) refreshHosted();
+            render();
+        });
+        // People join and leave without an event on the host's own page.
+        setInterval(() => { if (!document.hidden && hosted.has(activeChannel)) refreshHosted(); }, 15000);
+        render();
+    }
+
+    window.Shared = { is, label, keys: () => [...joined.keys()], mark, who, safeText, mentions, uploadPath, file, filesFit, blocked, send, refresh, search, addMenu, init };
+})();

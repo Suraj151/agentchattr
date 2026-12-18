@@ -44,7 +44,7 @@ target = QtWidgets.QPlainTextEdit()
 target.paste()
 assert target.toPlainText() == '**hello** Ω', repr(target.toPlainText())
 assert '<strong>hello</strong>' in app.clipboard().mimeData().html()
-# Plain text, as the Team invite, Help and Changes buttons send it.
+# Plain text, as the channel invite, Help and Changes buttons send it.
 js("""document.querySelector('.bubble-copy').onclick = async () => {
     try { await copyChatContent('http://127.0.0.1:8310#invite'); window.done = 'ok'; } catch (_) { window.done = 'failed'; }
 }""")

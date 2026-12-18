@@ -16,7 +16,6 @@ class Action(NamedTuple):
 ACTIONS = (
     Action("Agent overview", "overview-toggle"),
     Action("Changes and Git status", "changes-toggle"),
-    Action("Team room", "team-toggle"),
     Action("Approvals", "approvals-toggle"),
     Action("Open the session launcher", "session-launch-btn"),
     Action("Show or hide jobs", "jobs-toggle"),
@@ -163,6 +162,8 @@ def install(ui):
         if not icon.isNull():
             app.setWindowIcon(icon)
             parent.setWindowIcon(icon)
+        from wingsdesk.desktop.workspaces import position_workspace
+        position_workspace(parent)
         page = parent.webview.page()
         ui.native_access = install_access(page, ui.server_url, getattr(ui.room_server, "guest", False))
         page.setUrl(QtCore.QUrl(ui.server_url))
@@ -268,10 +269,10 @@ def install(ui):
             def tests():
                 from wingsdesk.desktop.test_runs import show_tests
                 show_tests(ui, parent)
-            menu.addAction("Workspaces…", workspaces)
+            menu.addAction("New window…", workspaces)
             menu.addAction("Tests and runs…", tests)
             native_actions.update({"Accounts": accounts, "Terminal preview": peek,
-                                   "Workspaces": workspaces, "Tests and runs": tests})
+                                   "New window": workspaces, "Workspaces": workspaces, "Tests and runs": tests})
         def open_search():
             page.runJavaScript("if(location.origin===" + json.dumps(ui.server_url.split('/?', 1)[0].rstrip('/')) +
                                " && location.pathname==='/') window.LocalSearch?.open()")

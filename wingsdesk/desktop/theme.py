@@ -95,6 +95,7 @@ class Theme(QtCore.QObject):
 
     def install_frame(self):
         self.caption = QtWidgets.QLabel(self.window.windowTitle(), self.bar)
+        self.caption.setTextFormat(Qt.TextFormat.PlainText)
         self.caption.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
         self.caption.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.window.windowTitleChanged.connect(self.caption.setText)

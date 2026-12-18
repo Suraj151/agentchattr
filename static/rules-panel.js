@@ -418,6 +418,7 @@ function submitCreateRule(btn) {
     const textInput = form.querySelector('.rule-create-text');
     const text = (textInput.value || '').trim();
     if (!text) { textInput.focus(); return; }
+    if (window.Shared?.blocked('New rules')) return;
 
     window.ws.send(JSON.stringify({
         type: 'rule_propose',

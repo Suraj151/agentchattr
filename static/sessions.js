@@ -221,6 +221,7 @@ function handleSessionEvent(action, session) {
 // ---------------------------------------------------------------------------
 
 function updateSessionBar() {
+    window.Recipients?.render();  // a session changes who an untagged message is for
     const bar = document.getElementById('session-bar');
     if (!bar) return;
     const templateEl = bar.querySelector('.session-template');
@@ -380,6 +381,7 @@ function buildSessionCastEditor(tmpl, cast, assignees) {
 // ---------------------------------------------------------------------------
 
 function showSessionLauncher() {
+    if (window.Shared?.blocked('Sessions')) return;
     let existing = document.getElementById('session-launcher-modal');
     if (existing) existing.remove();
 

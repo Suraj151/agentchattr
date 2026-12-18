@@ -16,7 +16,8 @@ ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-from wingsdesk.server import app
+from wingsdesk.server import state
+from wingsdesk.server.routes import agents as agent_routes
 from wingsdesk.server import mcp_bridge
 from wingsdesk.agents import relay as mcp_proxy
 from wingsdesk.agents import wrapper
@@ -131,8 +132,8 @@ class AppAuthEndpointTests(unittest.TestCase):
         self.registry.seed({"claude": {"label": "Claude", "color": "#da7756"}})
         self.store = MessageStore(str(Path(self.tmp.name) / "messages.jsonl"))
 
-        app.registry = self.registry
-        app.store = self.store
+        state.registry = self.registry
+        state.store = self.store
         mcp_bridge.store = self.store
         mcp_bridge.registry = self.registry
         mcp_bridge._presence.clear()
@@ -143,7 +144,7 @@ class AppAuthEndpointTests(unittest.TestCase):
         inst = self.registry.register("claude")
 
         ok = asyncio.run(
-            app.heartbeat(
+            agent_routes.heartbeat(
                 "claude",
                 FakeRequest(headers={"authorization": f"Bearer {inst['token']}"}),
             )
@@ -151,7 +152,7 @@ class AppAuthEndpointTests(unittest.TestCase):
         self.assertEqual(ok["name"], inst["name"])
 
         stale = asyncio.run(
-            app.heartbeat(
+            agent_routes.heartbeat(
                 "claude",
                 FakeRequest(headers={"authorization": "Bearer deadbeef"}),
             )
@@ -162,7 +163,7 @@ class AppAuthEndpointTests(unittest.TestCase):
         inst = self.registry.register("claude")
 
         resp = asyncio.run(
-            app.deregister_agent(
+            agent_routes.deregister_agent(
                 "wrong-name",
                 FakeRequest(headers={"authorization": f"Bearer {inst['token']}"}),
             )

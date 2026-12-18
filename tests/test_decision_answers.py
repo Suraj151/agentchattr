@@ -7,7 +7,8 @@ import tempfile
 import unittest
 from unittest.mock import AsyncMock, patch
 
-from wingsdesk.server import app
+from wingsdesk.server import state
+from wingsdesk.server.routes import cards
 from wingsdesk.server.store import MessageStore
 
 
@@ -15,25 +16,25 @@ class Answers(unittest.TestCase):
     def setUp(self):
         self.path = Path(self.enterContext(tempfile.TemporaryDirectory())) / "chat.jsonl"
         self.store = MessageStore(self.path)
-        self.enterContext(patch.object(app, "store", self.store))
-        self.enterContext(patch.object(app, "ws_clients", set()))
-        self.enterContext(patch.object(app, "room_settings", {"username": "Alex"}))
+        self.enterContext(patch.object(state, "store", self.store))
+        self.enterContext(patch.object(state, "ws_clients", set()))
+        self.enterContext(patch.object(state, "room_settings", {"username": "Alex"}))
         self.card = self.store.add("alpha", "Which?", "decision", channel="review",
                                    metadata={"choices": ["A", "B"]})
 
     def answer(self, **payload):
         request = AsyncMock()
         request.json.return_value = payload
-        return asyncio.run(app.resolve_decision(self.card["id"], request))
+        return asyncio.run(cards.resolve_decision(self.card["id"], request))
 
     def test_custom_persists_and_reconnect_does_not_resend(self):
         typed = 'A & B "mixed" <b>choice</b>\nsecond line'
         self.assertTrue(self.answer(other=typed)["ok"])
-        app.store = MessageStore(self.path)
+        state.store = MessageStore(self.path)
         duplicate = self.answer(choice="A")
         self.assertEqual(duplicate.status_code, 400)
         self.assertEqual(json.loads(duplicate.body)["chosen"], typed)
-        card, reply = app.store.get_recent()
+        card, reply = state.store.get_recent()
         self.assertTrue(card["metadata"]["resolved"])
         self.assertEqual(reply["reply_to"], card["id"])
         self.assertEqual(reply["channel"], "review")

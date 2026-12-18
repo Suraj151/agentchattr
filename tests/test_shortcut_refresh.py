@@ -55,6 +55,18 @@ class RefreshTests(unittest.TestCase):
             self.assertEqual(install.shortcut(self.python), self.path)
             self.assertEqual(self.path.read_text(), self.original)
 
+    def test_new_window_upgrade_keeps_other_actions(self):
+        old = self.original.split("Actions=")[0] + (
+            "Actions=Team;\n[Desktop Action Team]\nName=Team\nExec=other\n")
+        self.path.write_text(old)
+        self.assertTrue(self.refresh())
+        new = self.path.read_text()
+        self.assertIn("Actions=Team;NewWindow;", new)
+        self.assertIn("Name=Team\nExec=other", new)
+        command = next(line for line in old.splitlines() if line.startswith("Exec="))
+        self.assertIn(command + " --new-window\n", new)
+        self.assertFalse(self.refresh())
+
     def test_foreign_and_ambiguous_entries(self):
         script = install.desktop_arg(self.root / "desktop.py")
         for content in [

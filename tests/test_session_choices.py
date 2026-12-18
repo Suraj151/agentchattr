@@ -8,7 +8,8 @@ from pathlib import Path
 from unittest.mock import Mock, patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from wingsdesk.server import app
+from wingsdesk.server import state
+from wingsdesk.server.routes import cards
 from wingsdesk.server.session_engine import SessionEngine
 from wingsdesk.server.session_store import SessionStore
 from wingsdesk.server.store import MessageStore
@@ -29,9 +30,9 @@ def setup_session(tmp_path, stack):
         result.start.side_effect = lambda: timers.append(lambda: callback(*args))
         return result
     stack.enter_context(patch('wingsdesk.server.session_engine.threading.Timer', timer))
-    stack.enter_context(patch.object(app, 'store', messages))
-    stack.enter_context(patch.object(app, 'room_settings', {'username': 'Ben'}))
-    stack.enter_context(patch.object(app, 'ws_clients', set()))
+    stack.enter_context(patch.object(state, 'store', messages))
+    stack.enter_context(patch.object(state, 'room_settings', {'username': 'Ben'}))
+    stack.enter_context(patch.object(state, 'ws_clients', set()))
     engine.start_session('test', 'general', {'asker': 'claude', 'finisher': 'codex'}, 'Ben')
     return sessions, messages, engine, trigger, timers
 
@@ -45,7 +46,7 @@ def answer(question):
     request = Mock()
     async def body(): return {'choice': 'Blue'}
     request.json = body
-    return asyncio.run(app.resolve_decision(question['id'], request))
+    return asyncio.run(cards.resolve_decision(question['id'], request))
 
 
 class SessionChoiceTests(unittest.TestCase):
@@ -109,7 +110,7 @@ class SessionChoiceTests(unittest.TestCase):
         request = Mock()
         async def read(): return body
         request.json = read
-        return asyncio.run(app.resolve_decision(question['id'], request))
+        return asyncio.run(cards.resolve_decision(question['id'], request))
 
     def test_typed_other_answer_resolves_and_replies(self):
         sessions, messages, engine, trigger, timers = self.fixture

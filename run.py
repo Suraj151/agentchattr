@@ -62,16 +62,17 @@ def main():
     session_token = secrets.token_hex(32)
 
     # Configure the FastAPI app (creates shared store)
-    from wingsdesk.server.app import app, configure, set_event_loop, store as _store_ref
+    from wingsdesk.server.app import app, configure
+    from wingsdesk.server.events import set_event_loop
     configure(config, session_token=session_token)
 
     # Desktop-only UI: a fresh per-port key that only the desktop app can read.
-    from wingsdesk.server import app as _app_module
+    from wingsdesk.server import state as _app_module
     from wingsdesk.server import gate as desktop_gate
     _app_module.desktop_key = desktop_gate.new_key()  # saved to disk only after the port is bound
 
     # Share stores with the MCP bridge
-    from wingsdesk.server.app import store, rules, summaries, jobs, room_settings, registry, router as app_router, agents as app_agents, session_engine, session_store
+    from wingsdesk.server.state import store, rules, summaries, jobs, room_settings, registry, router as app_router, agents as app_agents, session_engine, session_store
     from wingsdesk.server import mcp_bridge
     mcp_bridge.store = store
     mcp_bridge.rules = rules

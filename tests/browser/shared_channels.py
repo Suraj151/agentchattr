@@ -1,0 +1,443 @@
+"""Shared channels on the page: joining, the normal timeline, members, inviting, states, files and the own picture.
+
+A real throwaway room (live_harness). The sharing routes are a small fake inside the page, so every state can be
+reached without a second computer; tests of the routes themselves are elsewhere.
+
+Usage: ../../.tools/desktop-qt/bin/python shared_channels.py [--shots FOLDER]
+"""
+import base64
+import json
+import sys
+import time
+from pathlib import Path
+
+from live_harness import LiveRoom
+
+SHOTS = Path(sys.argv[sys.argv.index("--shots") + 1]) if "--shots" in sys.argv else None
+THEMES = ["default", "midnight", "dimmed", "solarized", "nord", "light"]
+KEY = "shared-0123456789abcdef"
+FAKE = r"""
+(() => {
+  const real = window.fetch, KEY = 'shared-0123456789abcdef', now = Math.floor(Date.now() / 1000), day = 86400;
+  const F = window.__fake = {calls: [], offline: false, invites: [], made: 0, hosted: {}, files: 0, replies: new Map()};
+  F.members = [{member_id: 'owner', name: 'asha', role: 'owner', agents: ['Codex'], avatar_rev: 'r1'},
+               {member_id: 'm-claude', name: 'Claude', role: 'member', agents: []}];
+  F.me = {member_id: 'm-me', name: 'ben'};
+  const at = t => new Date(t * 1000).toTimeString().slice(0, 8);
+  F.make = (id, sender, text, more = {}) => ({id, sender, text, type: 'chat', channel: 'general', kind: 'person', member_id: 'owner',
+      client_id: 'c' + id, timestamp: now - 600 + id, time: at(now - 600 + id), ...more});
+  F.messages = [];
+  for (let i = 1; i <= 260; i++) F.messages.push(F.make(i, 'asha', 'Older message ' + i, {timestamp: now - 2 * day + i, time: at(now - 2 * day + i)}));
+  F.messages.push(F.make(301, 'asha', 'MARKER hello from the host'), F.make(302, 'Codex', 'The build is green', {kind: 'agent', owner_member_id: 'owner'}),
+      F.make(303, 'Claude', 'I am a person, not an agent', {member_id: 'm-claude'}));
+  F.channel = () => ({key: KEY, channel: 'general', owner: 'asha', me: {...F.me}, members: [...F.members, {...F.me, role: 'member', agents: []}],
+      allow_agents: false, status: F.status || 'live'});
+  F.joined = sessionStorage.fakeJoined === '1';
+  F.push = e => handleServerEvent(e);
+  F.list = () => F.push({type: 'shared_channels', channels: F.joined ? [F.channel()] : []});
+  F.say = m => { F.messages.push(m); F.push({type: 'shared_messages', key: KEY, messages: [m]}); };
+  const png = Uint8Array.from(atob('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=='), c => c.charCodeAt(0));
+  const reply = (body, status = 200) => new Response(JSON.stringify(body), {status, headers: {'Content-Type': 'application/json'}});
+  const picture = () => new Response(png, {headers: {'Content-Type': 'image/png'}});
+  const away = () => reply({error: 'The person who shares this channel cannot be reached right now. Try again in a moment.', unreachable: true}, 502);
+  window.fetch = async (url, opts = {}) => {
+    const u = new URL(String(url), location.origin), path = u.pathname, method = opts.method || 'GET';
+    if (!/^\/api\/shar(ed|ing)(\/|$)/.test(path)) return real(url, opts);
+    if (new Headers(opts.headers).get('X-Session-Token') !== SESSION_TOKEN) return reply({error: 'no key'}, 403);
+    const body = typeof opts.body === 'string' ? JSON.parse(opts.body) : opts.body;
+    F.calls.push([method, path, body instanceof FormData ? 'form' : body]);
+    await new Promise(r => setTimeout(r, 5));
+    if (path === '/api/shared') return reply({channels: F.joined ? [F.channel()] : []});
+    if (path === '/api/shared/preview') {
+      if (!body.invite.includes('#')) return reply({error: 'This is not a complete invite. Copy the whole invite and paste it again.'}, 400);
+      if (body.invite.endsWith('old')) return reply({error: 'This invite has expired, was cancelled or was already used. Ask for a new one.'}, 410);
+      return reply({channel: 'general', owner: 'asha'});
+    }
+    if (path === '/api/shared/name') return body.name.toLowerCase() === 'asha' ? reply({available: false, reason: 'taken', suggestion: 'asha2'}) : reply({available: true});
+    if (path === '/api/shared/join') {
+      if (body.name === 'late') return reply({error: 'That name is already used or reserved in this channel. Choose a different name.', reason: 'name'}, 409);
+      F.joined = true; sessionStorage.fakeJoined = '1'; F.me.name = body.name;
+      setTimeout(F.list, 1);
+      return reply({channel: F.channel()});
+    }
+    if (path === `/api/shared/${KEY}/messages` && method === 'GET') {
+      const before = +(u.searchParams.get('before') || 1e9), limit = +u.searchParams.get('limit');
+      const found = F.messages.filter(m => m.id < before);
+      return reply({messages: found.slice(-limit), more: found.length > limit});
+    }
+    if (path === `/api/shared/${KEY}/messages`) {
+      let m = F.replies.get(body.client_id);
+      if (!m) {
+        m = F.make(400 + F.replies.size, F.me.name, body.text, {member_id: F.me.member_id, client_id: body.client_id, reply_to: body.reply_to,
+          attachments: (body.file_ids || []).map(id => ({file_id: id, name: 'photo.png', size: 70, mime: 'image/png', kind: 'image'}))});
+        F.replies.set(body.client_id, m);
+        F.messages.push(m);
+      }
+      if (F.offline) return away();  // it arrived, but the answer was lost
+      setTimeout(() => F.push({type: 'shared_messages', key: KEY, messages: [m]}), 20);
+      return reply({message: m});
+    }
+    if (path.endsWith('/leave')) {
+      if (F.offline && !body.forget) return away();
+      F.joined = false; sessionStorage.removeItem('fakeJoined'); return reply({ok: true});
+    }
+    if (path.endsWith('/upload')) return reply({file: {file_id: 'file' + ++F.files, name: 'photo.png', size: 70, mime: 'image/png', kind: 'image'}});
+    if (/\/files\//.test(path) || path.endsWith('/avatars/owner')) return picture();
+    if (/\/avatars\//.test(path)) return reply({error: 'No picture'}, 404);
+    if (path === '/api/sharing') return reply({channels: Object.values(F.hosted)});
+    const [, , , name, what, id] = path.split('/');
+    if (what === 'invites' && method === 'GET') return reply({invites: F.invites});
+    if (what === 'invites' && method === 'DELETE') { F.invites = F.invites.filter(i => i.id !== id); return reply({ok: true}); }
+    if (what === 'invites') {
+      F.hosted[name] ??= {channel: name, channel_id: 'x', shared: true, shared_from: F.sharedFrom, owner: username, allow_agents: false,
+        members: [{member_id: 'owner', name: username, role: 'owner', agents: []}]};
+      F.invites.push({id: 'i' + ++F.made, uses_left: body.uses, expires_at: now + body.expires_in});
+      return reply({invite: 'http://127.0.0.1:9999/#secret' + F.made, expires_at: now + body.expires_in});
+    }
+    if (what === 'revoke') { const h = F.hosted[name]; h.members = h.members.filter(m => m.member_id !== body.member_id); return reply({ok: true}); }
+    return reply({detail: 'Not Found'}, 404);
+  };
+})();
+"""
+CONTRAST = r"""
+(() => {
+  const cv = Object.assign(document.createElement('canvas'), {width: 1, height: 1}).getContext('2d', {willReadFrequently: true});
+  const over = colors => { cv.clearRect(0, 0, 1, 1); for (const c of colors) { cv.fillStyle = c; cv.fillRect(0, 0, 1, 1); } return [...cv.getImageData(0, 0, 1, 1).data]; };
+  const lum = c => { const f = c.slice(0, 3).map(v => (v /= 255) <= .03928 ? v / 12.92 : ((v + .055) / 1.055) ** 2.4); return .2126 * f[0] + .7152 * f[1] + .0722 * f[2]; };
+  const bad = [];
+  let seen = 0;
+  const root = document.querySelector('dialog[open], #channel-add-menu') || document;
+  for (const e of root.querySelectorAll('#channel-head *, #shared-note *, .shared-dialog *, dialog.shared-dialog *, .help-item, .shared-from *, .msg-owner, .person-avatar')) {
+    if (!e.checkVisibility() || e.disabled || ![...e.childNodes].some(n => n.nodeType === 3 && n.data.trim())) continue;
+    const layers = [];
+    for (let p = e; p; p = p.parentElement) layers.unshift(getComputedStyle(p).backgroundColor);
+    const [a, b] = [lum(over(layers)), lum(over([...layers, getComputedStyle(e).color]))].sort((x, y) => y - x), ratio = (a + .05) / (b + .05);
+    seen++;
+    if (ratio < 4.5) bad.push(`${e.className || e.id || e.tagName} ${ratio.toFixed(2)} "${e.textContent.slice(0, 30)}"`);
+  }
+  return {seen, bad};
+})()
+"""
+ERRORS = """window.__errors = []; addEventListener('error', e => __errors.push(e.message));
+addEventListener('unhandledrejection', e => __errors.push(String(e.reason)));"""
+ACTIVE = "[...document.querySelectorAll('#messages > .message, #history-older > .message')].filter(e => e.dataset.channel === activeChannel)"
+
+
+def check(name, ok, detail=""):
+    assert ok, f"{name}: {detail}"
+    print("ok:", name, flush=True)
+
+
+def press(room, name, code=0):
+    for kind in ("keyDown", "keyUp"):
+        extra = {"text": "\r"} if name == "Enter" and kind == "keyDown" else {}
+        room.call("Input.dispatchKeyEvent", type=kind, key=name, code=name, windowsVirtualKeyCode=code, **extra)
+
+
+def shot(room, name):
+    if SHOTS:
+        SHOTS.mkdir(parents=True, exist_ok=True)
+        (SHOTS / f"{name}.png").write_bytes(base64.b64decode(room.call("Page.captureScreenshot", format="png")["data"]))
+
+
+def put(room, selector, text):
+    room.js(f"(() => {{ const e = document.querySelector({json.dumps(selector)}); e.focus(); e.value = {json.dumps(text)}; "
+            "e.dispatchEvent(new Event('input', {bubbles: true})); })()")
+
+
+def last(room, expr="e.dataset.rawText"):
+    return room.js(f"(e => {expr})({ACTIVE}.at(-1))")
+
+
+def send(room, text):
+    put(room, "#input", text)
+    room.js("void sendMessage()")
+
+
+def theme(room, name):
+    prefs = json.dumps({"theme": name, "accent": "violet", "density": "comfortable", "size": "14", "motion": "reduce"})
+    room.js(f"document.documentElement.dataset.theme = {json.dumps(name)}; document.documentElement.style.colorScheme = {json.dumps('light' if name == 'light' else 'dark')};"
+            f"localStorage.setItem('agentchattr.appearance', {json.dumps(prefs)})")
+
+
+def ready(room):
+    room.open_page()
+    room.wait("typeof historyLoading !== 'undefined' && !historyLoading && !!document.querySelector('#members-count').textContent", "page ready")
+    room.js("localStorage.setItem('help_seen', '1'); document.querySelectorAll('dialog[open]').forEach(d => d.close())")
+
+
+with LiveRoom() as room:
+    room.call("Page.addScriptToEvaluateOnNewDocument", source=ERRORS + FAKE)
+    claude, token = room.register("claude")
+    ready(room)
+    room.js("ws.send(JSON.stringify({type: 'message', text: 'A local message in my own general', channel: 'general'}))")
+    room.wait("document.querySelectorAll('#messages .message.self').length === 1", "local message")
+
+    # --- The "+" menu and joining ---
+    check("no Team button or panel", room.js("!document.querySelector('[id^=team]') && typeof Team === 'undefined'"))
+    room.js("document.querySelector('#channel-add-btn').focus()")
+    press(room, "Enter", 13)
+    check("Enter on + offers both", room.js("[...document.querySelectorAll('#channel-add-menu button')].map(b => b.textContent).join()") == "New channel,Join with an invite")
+    shot(room, "menu-1280")
+    press(room, "Escape", 27)
+    check("Escape closes the menu and returns", room.js("!document.querySelector('#channel-add-menu') && document.activeElement.id === 'channel-add-btn'"))
+    press(room, "Enter", 13)
+    press(room, "ArrowDown", 40)
+    check("arrow keys move in the menu", room.js("document.activeElement.textContent") == "Join with an invite")
+    press(room, "Enter", 13)
+
+    put(room, "#join-dialog input", "nonsense")
+    room.wait("/not a complete invite/.test(document.querySelector('#join-dialog').textContent)", "wrong invite")
+    put(room, "#join-dialog input", "http://127.0.0.1:9/#old")
+    room.wait("/expired, was cancelled or was already used/.test(document.querySelector('#join-dialog').textContent)", "used invite")
+    check("no username before a good invite", not room.js("document.querySelectorAll('#join-dialog input')[1].checkVisibility()"))
+    put(room, "#join-dialog input", "http://127.0.0.1:9/#good")
+    room.wait("document.querySelectorAll('#join-dialog input')[1].checkVisibility()", "preview")
+    card = room.js("document.querySelector('.shared-card').innerText")
+    check("preview shows channel and host", "# general" in card and "Hosted by asha" in card, card)
+    name = "#join-dialog .shared-card ~ label input"
+    put(room, name, "asha")
+    room.wait("/asha is already used in this channel/.test(document.querySelector('#join-dialog').textContent)", "taken while typing")
+    shot(room, "join-taken-1280")
+    room.js("document.querySelector('#join-dialog .shared-error .shared-link').click()")
+    check("one click takes the suggestion", room.js(f"document.querySelector('{name}').value") == "asha2")
+    for bad in ("two words", "-dash", "a.b", "@ben"):
+        put(room, name, bad)
+        room.wait("/Use 1 to 32 letters/.test(document.querySelector('#join-dialog').textContent)", f"rule for {bad}")
+    put(room, name, "late")
+    press(room, "Enter", 13)
+    room.wait("/already used or reserved/.test(document.querySelector('#join-dialog').textContent)", "409 while joining")
+    check("the dialog stays after 409", room.js("document.querySelector('#join-dialog').open && !document.querySelector('#join-dialog .primary').disabled"))
+    put(room, name, "ben")
+    room.js("document.querySelector('#join-dialog .primary').click()")
+    room.wait(f"activeChannel === '{KEY}' && {ACTIVE}.length > 90", "joined channel open")
+
+    # --- The normal timeline ---
+    check("joined and local general stay apart", room.js(
+        f"{ACTIVE}.every(e => !/my own general/.test(e.textContent)) && [...document.querySelectorAll('.channel-tab')].map(t => t.dataset.channel).join()") == f"general,{KEY}")
+    check("joined tab reads # general with the shared icon", room.js(
+        "(t => t.querySelector('.channel-tab-label').textContent === '# general' && !!t.querySelector('.shared-icon') && /Hosted by asha/.test(t.title) && !t.querySelector('.channel-tab-actions'))"
+        f"(document.querySelector('.channel-tab[data-channel=\"{KEY}\"]'))"))
+    check("welcome line", "You joined. You can see messages since sharing started." in room.js(f"{ACTIVE}.at(-1).textContent"))
+    codex = room.js(f"(e => [e.querySelector('.msg-sender').textContent, e.querySelector('.msg-owner').textContent, !!e.querySelector('.avatar svg'), !!e.querySelector('.away-badge')])(document.getElementById('message-{KEY}-302'))")
+    check("host's agent: own icon, name and owner", codex == ["Codex", "asha’s", True, True], codex)
+    person = room.js(f"(e => [e.querySelector('.msg-sender').textContent, !!e.querySelector('.avatar svg'), e.querySelector('.person-avatar').textContent, !!e.querySelector('.msg-owner'), !!e.querySelector('.away-badge')])(document.getElementById('message-{KEY}-303'))")
+    check("a person called Claude gets a letter, not the Claude icon", person == ["Claude", False, "C", False, True], person)
+    room.wait(f"document.querySelector('#message-{KEY}-301 .person-avatar img')?.src.startsWith('blob:')", "the host's picture")
+    check("day lines", room.js(f"[...document.querySelectorAll('.date-divider')].filter(e => e.dataset.channel === '{KEY}').length") == 2)
+    check("only copy and reply on a message", room.js(f"[...document.querySelectorAll('#message-{KEY}-301 button')].map(b => b.className).join()") == "bubble-copy,reply-btn")
+    shot(room, "joined-1280")
+    for _ in range(12):
+        room.js("autoScroll = false; document.querySelector('#timeline').scrollTop = 0; document.querySelector('#timeline').dispatchEvent(new Event('scroll'))")
+        time.sleep(.15)
+    ids = room.js(f"{ACTIVE}.filter(e => e.dataset.id).map(e => +e.dataset.id.split('-').pop())")
+    check("scrolling up loads everything once, in order", ids == sorted(set(ids)) and len(ids) == 263, len(ids))
+    check("still two day lines", room.js(f"[...document.querySelectorAll('.date-divider')].filter(e => e.dataset.channel === '{KEY}').length") == 2)
+
+    # --- Untrusted text ---
+    evil = ['<img src=x onerror="window.__xss=1">', '<script>window.__xss=1</script>', '[click](javascript:window.__xss=1)', '![p](https://example.com/track.png)',
+            'see /home/ben/secret.txt', '<svg onload="window.__xss=1">', '`<img src=x onerror=window.__xss=1>`']
+    for i, text in enumerate(evil):
+        room.js(f"__fake.say(__fake.make({310 + i}, {json.dumps(chr(39) + '><img src=x onerror=window.__xss=1>')}, {json.dumps(text)}, {{member_id: 'm-claude'}}))")
+    time.sleep(.3)
+    check("text and names from others cannot run, load or link inside this computer", room.js(
+        f"!window.__xss && {ACTIVE}.slice(-7).every(e => !e.querySelector('script, .msg-text img, .msg-sender img, a[href^=\"javascript\"], a.file-link')"
+        " && [...e.querySelectorAll('*')].every(x => ![...x.attributes].some(a => a.name === 'onerror' || a.name === 'onload')))"))
+    check("my own name from somebody else is not me", room.js(
+        f"(__fake.say(__fake.make(320, username, 'same name', {{member_id: 'm-x'}})), document.getElementById('message-{KEY}-320').classList.contains('other'))"))
+
+    # --- Sending ---
+    check("what does not work here is hidden, with a reason", room.js(
+        "['session-launch-btn','recipients-btn','schedule-btn','clear-chat-btn'].every(i => !document.getElementById(i).checkVisibility()) && /only in your own channels/.test(document.querySelector('#shared-note').textContent)"))
+    count = room.js(f"{ACTIVE}.length")
+    send(room, "Hello @asha")
+    room.wait(f"{ACTIVE}.length === {count + 1} && document.querySelector('#input').value === ''", "sent message")
+    time.sleep(.2)
+    check("shown once, as mine", room.js(f"{ACTIVE}.length") == count + 1 and last(room, "e.classList.contains('self') && !e.querySelector('.avatar')"))
+    for command in ("/status", "/clear", "/summary"):
+        room.js("document.querySelector('#toasts')?.replaceChildren()")
+        send(room, command)
+        check(f"{command} is refused with a reason", room.js("/Commands work only in your own channels/.test(document.querySelector('#toasts').textContent) && !!document.querySelector('#input').value"))
+    room.js("__fake.offline = true; __fake.status = 'offline'; __fake.list()")
+    check("offline is said", "asha’s computer can’t be reached right now" in room.js("document.querySelector('#shared-note').innerText"))
+    send(room, "Sent twice")
+    room.wait("/^Not sent/.test(document.querySelector('#attachment-status').textContent)", "not sent")
+    check("the text stays in the box", room.js("document.querySelector('#input').value") == "Sent twice")
+    shot(room, "offline-1280")
+    room.js("__fake.offline = false; __fake.status = 'live'; __fake.list(); void sendMessage()")
+    room.wait("document.querySelector('#input').value === ''", "sent the second time")
+    time.sleep(.2)
+    check("sending twice shows one message", room.js(f"{ACTIVE}.filter(e => e.dataset.rawText === 'Sent twice').length") == 1)
+    posts = room.js("__fake.calls.filter(c => c[2]?.text === 'Sent twice').map(c => c[2].client_id)")
+    check("both tries carry the same number", len(posts) == 2 and len(set(posts)) == 1, posts)
+
+    room.js(f"document.querySelector('#message-{KEY}-301 .reply-btn').click()")
+    check("reply preview", "MARKER hello" in room.js("document.querySelector('#reply-preview').textContent"))
+    send(room, "A reply")
+    room.wait(f"{ACTIVE}.at(-1).dataset.rawText === 'A reply'", "reply")
+    check("the reply quotes its message and the preview closes", "MARKER hello" in last(room, "e.querySelector('.reply-quote').textContent") and room.js("!document.querySelector('#reply-preview') && !replyingTo"))
+    put(room, "#input", "@a")
+    mention = room.js("[...document.querySelectorAll('#mention-menu .mention-item')].map(i => i.querySelector('.mention-name').textContent + ':' + !!i.querySelector('.avatar'))")
+    check("@ lists people and agents of this channel", mention == ["asha:true", "Claude:true", "Codex (asha’s):true"], mention)
+    put(room, "#input", "")
+
+    # --- Files ---
+    room.js("""(() => { const pick = document.querySelector('#attach-file'); pick.click = () => { const d = new DataTransfer();
+        for (const n of ['one.png', 'two.png']) d.items.add(new File(['x'], n, {type: 'image/png'})); Object.defineProperty(pick, 'files', {value: d.files, configurable: true}); pick.onchange(); };
+        document.querySelector('#attach-btn').click(); })()""")
+    room.wait("pendingAttachments.length === 2", "two files picked")
+    room.wait("[...document.querySelectorAll('#attachments img')].every(i => i.src.startsWith('blob:'))", "previews")
+    send(room, "Two files")
+    room.wait(f"{ACTIVE}.at(-1).querySelectorAll('.msg-attachments img[src^=\"blob:\"]').length === 2", "files shown")
+    check("file numbers were sent", room.js("__fake.calls.findLast(c => c[2]?.text === 'Two files')[2].file_ids.length") == 2)
+    last(room, "e.querySelector('.msg-attachments img').click()")
+    room.wait("document.querySelector('#image-modal img')?.src.startsWith('blob:')", "picture opens large")
+    room.js("closeImageModal()")
+
+    # --- Search and members ---
+    room.js("LocalSearch.open(); document.querySelector('#local-search [name=q]').value = 'marker'; document.querySelector('#local-search form').requestSubmit()")
+    check("search finds messages on the page", "1 found" in room.js("document.querySelector('#local-search p').textContent") and not room.js("document.querySelector('#local-search details').checkVisibility()"))
+    room.js("document.querySelector('#local-search section button').click()")
+    room.js("document.querySelector('#members-btn').click()")
+    listed = room.js("document.querySelector('#members-dialog').innerText")
+    check("members: people, then agents with their owner", listed.index("asha") < listed.index("Claude") < listed.index("ben") < listed.index("Codex") and "asha’s" in listed and "Remove" not in listed, listed)
+    shot(room, "members-joined-1280")
+    room.js("document.querySelector('#members-dialog').close()")
+
+    # --- Nothing of the channel is saved here ---
+    saved = room.js("""(async () => JSON.stringify([{...localStorage}, await indexedDB.databases(), await caches.keys(), document.cookie]))()""")
+    check("nothing from the host is saved on this computer", not any(w in saved for w in ("MARKER", "asha", "Codex", "photo", "Hello", "The build")) and json.loads(saved)[1:3] == [[], []], saved)
+    ready(room)
+    room.wait(f"activeChannel === '{KEY}' && {ACTIVE}.length > 90", "still open after a reload, read from the host again")
+
+    # --- Unread, removal, leaving ---
+    room.js("switchChannel('general')")
+    room.js("__fake.say(__fake.make(500, 'asha', 'While you were away'))")
+    check("unread count on the joined tab only", room.js("[...document.querySelectorAll('.channel-tab')].map(t => t.querySelector('.channel-unread-dot')?.textContent || '').join()") == ",1")
+    check("local composer is back", room.js("document.querySelector('#recipients-btn').checkVisibility() && document.querySelector('#shared-note').hidden && /name to mention/.test(document.querySelector('#input').placeholder)"))
+    room.js(f"switchChannel('{KEY}')")
+    check("unread message is there", last(room) == "While you were away")
+    room.js(f"__fake.push({{type: 'shared_removed', key: '{KEY}', ids: [500]}})")
+    check("a deleted message goes away", last(room) != "While you were away")
+    room.js("__fake.status = 'removed'; __fake.list()")
+    check("removed: said, box closed, messages gone", room.js(
+        f"/no longer have access/.test(document.querySelector('#shared-note').innerText) && document.querySelector('#input').disabled && {ACTIVE}.length === 0"))
+    shot(room, "removed-1280")
+    room.js("document.querySelector('#shared-forget').click()")
+    room.wait(f"activeChannel === 'general' && !document.querySelector('.channel-tab[data-channel=\"{KEY}\"]') && !document.querySelector('#input').disabled", "gone from the list")
+    room.js(f"__fake.status = 'live'; __fake.joined = true; __fake.list(); switchChannel('{KEY}'); __fake.offline = true; document.querySelector('#members-btn').click()")
+    room.js("[...document.querySelectorAll('#members-dialog button')].find(b => b.textContent === 'Leave channel').click()")
+    room.js("document.querySelector('#members-dialog .danger').click()")
+    room.wait("document.querySelector('#members-dialog .danger')?.textContent === 'Leave anyway'", "leave while the host is away")
+    room.js("document.querySelector('#members-dialog .danger').click()")
+    room.wait("activeChannel === 'general' && !document.querySelector('#members-dialog')", "left")
+    room.js("__fake.offline = false")
+
+    # --- Hosting ---
+    room.js("document.querySelector('#members-btn').click()")
+    check("general explains itself", "#general stays private" in room.js("document.querySelector('#members-dialog').innerText") and not room.js("document.querySelector('#invite-btn').checkVisibility()"))
+    room.js("document.querySelector('#members-dialog .primary').click()")
+    put(room, "#new-shared-dialog input", "launch")
+    press(room, "Enter", 13)
+    room.wait("activeChannel === 'launch' && !!document.querySelector('#invite-dialog')", "new shared channel")
+    room.js("ws.send(JSON.stringify({type: 'message', text: 'Private, before sharing', channel: 'launch'}))")
+    room.wait("[...document.querySelectorAll('#messages .message')].some(e => e.dataset.rawText === 'Private, before sharing')", "older message")
+    room.js(f"__fake.sharedFrom = Number({ACTIVE}.at(-1).dataset.id) + 1")
+    words = room.js("document.querySelector('#invite-dialog').innerText")
+    check("first share says what people will see", "from this point on, also if they join later" in words and "Works once, for 15 minutes." in words, words)
+    room.js("document.querySelector('#invite-dialog .primary').click()")
+    check("the default name must be replaced first", "Choose a username first" in room.js("document.querySelector('#invite-dialog').innerText") and room.js("__fake.invites.length") == 0)
+    put(room, "#invite-dialog input", "maya")
+    room.js("window.__copied = ''; copyChatContent = async t => { __copied = t; }; document.querySelector('#invite-dialog .primary').click()")
+    room.wait("/#secret1$/.test(window.__copied)", "invite copied")
+    room.wait("username === 'maya' && /Open invites/.test(document.querySelector('#invite-dialog').innerText)", "username kept, invite listed")
+    shot(room, "invite-1280")
+    words = room.js("document.querySelector('#invite-dialog').innerText.toLowerCase()")
+    check("nothing technical in the words", not any(w in words for w in ("port", "token", "bridge", "loopback", "127.0.0.1")), words)
+    room.js("document.querySelector('#invite-dialog .invite-limits button').click()")
+    room.js("(s => { s[0].value = '5'; s[1].value = '86400'; s[0].onchange(); document.querySelector('#invite-dialog .primary').click(); })(document.querySelectorAll('#invite-dialog select'))")
+    room.wait("/#secret2$/.test(__copied)", "second invite")
+    check("chosen limits are sent", room.js("JSON.stringify(__fake.calls.findLast(c => c[0] === 'POST' && /invites$/.test(c[1]))[2])") == '{"uses":5,"expires_in":86400}')
+    room.wait("document.querySelectorAll('#invite-dialog .member-row').length === 2", "two open invites")
+    room.js("document.querySelector('#invite-dialog .member-row button').click()")
+    room.wait("document.querySelectorAll('#invite-dialog .member-row').length === 1", "cancelled")
+    room.js("document.querySelector('#invite-dialog').close()")
+    room.wait("document.querySelector('#invite-btn').checkVisibility()", "Invite button on a shared channel")
+    room.js("""__fake.hosted.launch.members.push({member_id: 'g1', name: 'asha', role: 'member', agents: []});
+        __fake.push({type: 'message', data: {id: 9001, sender: 'asha', text: 'Hi from outside', type: 'chat', channel: 'launch', time: '10:00:00', timestamp: Date.now() / 1000, origin: 'guest', member_id: 'g1', metadata: {asked: []}}})""")
+    room.wait("document.querySelector('#members-count').textContent === '3'", "guest counted")
+    check("a guest on the host's page: badge, letter, no role or Ask buttons", room.js(
+        "(e => !!e.querySelector('.away-badge') && e.querySelector('.person-avatar').textContent === 'A' && !e.querySelector('.bubble-role, .ask-line'))(document.getElementById('message-9001'))"))
+    check("Shared from here sits between older and shared messages", room.js(
+        "(l => l.previousElementSibling.dataset.rawText === 'Private, before sharing' && l.nextElementSibling.dataset.id === '9001' && l.checkVisibility())(document.querySelector('.shared-from'))"))
+    shot(room, "host-1280")
+    room.js("document.querySelector('#members-btn').click()")
+    room.js("[...document.querySelectorAll('#members-dialog button')].find(b => b.textContent === 'Remove').click()")
+    check("removing asks first, with focus on the answer", room.js("document.activeElement.className === 'danger' && __fake.hosted.launch.members.length") == 2)
+    room.js("document.activeElement.click()")
+    room.wait("__fake.hosted.launch.members.length === 1 && !/asha/.test(document.querySelector('#members-dialog').innerText)", "removed")
+    room.js("document.querySelector('#members-dialog').close()")
+    room.js("uploadFiles([new File(['x'], 'h.png', {type: 'image/png'})])")
+    room.wait("pendingAttachments[0]?.url.startsWith('/api/sharing/launch/files/')", "host's file goes to the shared store")
+    room.js("switchChannel('general')")
+    send(room, "wrong place")
+    check("a file of one channel is not sent in another", "added for another channel" in room.js("document.querySelector('#attachment-status').textContent"))
+    room.js("clearAttachments(); document.querySelector('#input').value = ''")
+
+    # --- The paperclip in a normal channel, and the own picture (real routes) ---
+    room.js("uploadFiles([new File(['plain'], 'note.txt', {type: 'text/plain'})])")
+    room.wait("pendingAttachments[0]?.url.startsWith('/uploads/')", "normal upload")
+    room.js("clearAttachments()")
+    room.js("toggleSettings()")
+    room.js("""(async () => { const c = document.createElement('canvas'); c.width = 900; c.height = 500; const x = c.getContext('2d');
+        for (let i = 0; i < 4500; i++) { x.fillStyle = `hsl(${i * 47 % 360} 80% ${20 + i % 60}%)`; x.fillRect(i * 37 % 900, i * 91 % 500, 9, 9); }
+        await People.choose(new File([await new Promise(r => c.toBlob(r, 'image/jpeg'))], 'me.jpg', {type: 'image/jpeg'})); })()""")
+    room.wait("document.querySelector('#picture-preview img')?.naturalWidth === 128", "picture preview")
+    saved_picture = (room.tmp / "data" / "profile" / "avatar.png").read_bytes()
+    check("picture saved small", len(saved_picture) < 65536 and saved_picture[:4] == b"\x89PNG", len(saved_picture))
+    shot(room, "picture-1280")
+    room.js("People.choose(new File(['<svg xmlns=\"http://www.w3.org/2000/svg\"/>'], 'x.svg', {type: 'image/svg+xml'}))")
+    room.wait("/can’t be used/.test(document.querySelector('#picture-status').textContent)", "svg refused")
+    room.js("document.querySelectorAll('dialog[open]').forEach(d => d.close())")
+    check("own picture in the line above the chat", room.js("!!document.querySelector('#members-faces .person-avatar img')"))
+    errors = room.js("window.__errors")
+    check("no page errors so far", not errors, errors)
+    ready(room)
+    room.wait("!!document.querySelector('#members-faces .person-avatar img')", "still there after a reload")
+    room.js("toggleSettings(); document.querySelector('#picture-remove').click()")
+    room.wait("document.querySelector('#picture-preview').textContent === 'M' && document.querySelector('#picture-remove').hidden", "letter again after Remove")
+    check("the file is gone", not (room.tmp / "data" / "profile" / "avatar.png").exists())
+    room.js("document.querySelectorAll('dialog[open]').forEach(d => d.close())")
+
+    # --- Six themes, narrow and wide ---
+    room.js(f"__fake.joined = true; __fake.members[1].name = 'a-rather-long-username-32-letter'; __fake.list(); switchChannel('{KEY}')")
+    room.wait(f"{ACTIVE}.length > 90", "joined again")
+    for width, height in ((1280, 800), (360, 740)):
+        room.resize(width, height)
+        time.sleep(.3)
+        for look in THEMES:
+            theme(room, look)
+            for state, opener in (("chat", "0"), ("members", "document.querySelector('#members-btn').click()"),
+                                  ("menu", "document.querySelector('#channel-add-btn').click()"),
+                                  ("join", "document.querySelector('#channel-add-btn').click(); document.querySelectorAll('#channel-add-menu button')[1].click()")):
+                room.js(opener)
+                if state == "join":
+                    put(room, "#join-dialog input", "http://127.0.0.1:9/#good")
+                    room.wait("document.querySelectorAll('#join-dialog input')[1].checkVisibility()", "preview")
+                    put(room, name, "asha")
+                    room.wait("/already used/.test(document.querySelector('#join-dialog').textContent)", "taken")
+                time.sleep(.1)
+                found = room.js(CONTRAST)
+                assert found["seen"] and not found["bad"], f"{look} {width} {state}: {found}"
+                wide = room.js("""[document.documentElement.scrollWidth - innerWidth, document.querySelector('#timeline').scrollWidth - document.querySelector('#timeline').clientWidth,
+                    ...[...document.querySelectorAll('#channel-head > *, #input-row > *, dialog[open], #channel-add-menu')].filter(e => e.checkVisibility()).map(e => Math.round(e.getBoundingClientRect().right - innerWidth))]""")
+                assert max(wide) <= 0, f"{look} {width} {state} too wide: {wide}"
+                if look in ("default", "light", "nord"):
+                    shot(room, f"{state}-{look}-{width}")
+                room.js("document.querySelectorAll('dialog[open]').forEach(d => d.close()); document.querySelector('#channel-add-menu')?.dispatchEvent(new KeyboardEvent('keydown', {key: 'Escape'}))")
+        print("ok: six themes at", width, flush=True)
+    room.js("switchChannel('general')")
+    shot(room, "own-channel-360")
+    errors = room.js("window.__errors")
+    check("no page errors", not errors, errors)
+print("shared_channels: all passed")

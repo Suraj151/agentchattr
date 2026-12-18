@@ -9,7 +9,8 @@ from pathlib import Path
 from unittest.mock import Mock, patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from wingsdesk.server import app
+from wingsdesk.server import broadcast, state
+from wingsdesk.server.routes import uploads, ws
 from fastapi import WebSocketDisconnect
 from wingsdesk.server.store import MessageStore
 
@@ -32,7 +33,7 @@ class HistoryDeliveryTests(unittest.TestCase):
                             'agent_hats': {}, 'agents': agents, 'router': router,
                             'room_settings': self.settings, 'session_token': 'test',
                             'ws_clients': set()}.items():
-            self.stack.enter_context(patch.object(app, name, value))
+            self.stack.enter_context(patch.object(state, name, value))
 
     def test_malformed_frames_do_not_disconnect_or_store_garbage(self):
         frames = ["{", "null", "false", "[]", "42", '"bad"']
@@ -48,7 +49,7 @@ class HistoryDeliveryTests(unittest.TestCase):
                 if frames:
                     return frames.pop(0)
                 raise WebSocketDisconnect()
-        asyncio.run(app.websocket_endpoint(Socket()))
+        asyncio.run(ws.websocket_endpoint(Socket()))
         self.assertEqual([(m["text"], m["reply_to"]) for m in self.messages.get_recent(10)], [("ok", 7)])
 
     def test_reconnect_waves_keep_order_and_release_writers(self):
@@ -78,16 +79,16 @@ class HistoryDeliveryTests(unittest.TestCase):
 
         async def wave():
             pages = [Page() for _ in range(12)]
-            tasks = [asyncio.create_task(app.websocket_endpoint(page)) for page in pages]
+            tasks = [asyncio.create_task(ws.websocket_endpoint(page)) for page in pages]
             await asyncio.gather(*(page.ready.wait() for page in pages))
             for i in range(100):
-                await app.broadcast({"id": i, "text": "synthetic"})
+                await broadcast.broadcast({"id": i, "text": "synthetic"})
             for page in pages:
                 page.disconnect.set()
             await asyncio.gather(*tasks)
             for page in pages:
                 self.assertEqual(page.ids, list(range(100)))
-            self.assertFalse(app.ws_clients)
+            self.assertFalse(state.ws_clients)
 
         async def run():
             for _ in range(20):
@@ -103,7 +104,7 @@ class HistoryDeliveryTests(unittest.TestCase):
         with patch.object(self.messages, 'get_todos', side_effect=RuntimeError('init')):
             with self.assertRaisesRegex(RuntimeError, 'init'):
                 self.read_connection()
-        self.assertFalse(app.ws_clients)
+        self.assertFalse(state.ws_clients)
 
     def test_cancel_with_stalled_writer(self):
         async def run():
@@ -116,12 +117,12 @@ class HistoryDeliveryTests(unittest.TestCase):
                     await asyncio.Event().wait()
                 async def send_text(self, raw):
                     await asyncio.Event().wait()
-            task = asyncio.create_task(app.websocket_endpoint(Socket()))
+            task = asyncio.create_task(ws.websocket_endpoint(Socket()))
             await asyncio.wait_for(ready.wait(), 2)
             task.cancel()
             with self.assertRaises(asyncio.CancelledError):
                 await asyncio.wait_for(task, 2)
-            self.assertFalse(app.ws_clients)
+            self.assertFalse(state.ws_clients)
             self.assertEqual(asyncio.all_tasks(), {asyncio.current_task()})
         asyncio.run(run())
 
@@ -130,20 +131,20 @@ class HistoryDeliveryTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as folder:
             target = Path(folder) / 'fixed.png'
             upload = Mock(filename='tiny.png', read=AsyncMock())
-            app.config['images'] = {'upload_dir': folder, 'max_size_mb': 4 / 1048576}
-            with patch.object(app.uuid, 'uuid4', return_value=Mock(hex='fixed')):
+            state.config['images'] = {'upload_dir': folder, 'max_size_mb': 4 / 1048576}
+            with patch.object(uploads.uuid, 'uuid4', return_value=Mock(hex='fixed')):
                 for failure in ([b'12345'], [b'12', asyncio.CancelledError()]):
                     upload.read.side_effect = failure
                     if len(failure) == 1:
-                        self.assertEqual(asyncio.run(app.upload_image(upload, None)).status_code, 413)
+                        self.assertEqual(asyncio.run(uploads.upload_image(upload, None)).status_code, 413)
                     else:
                         with self.assertRaises(asyncio.CancelledError):
-                            asyncio.run(app.upload_image(upload, None))
+                            asyncio.run(uploads.upload_image(upload, None))
                     self.assertFalse(target.exists())
                 upload.read.side_effect = [b'1234', b'']
-                self.assertEqual(asyncio.run(app.upload_image(upload, None)).status_code, 200)
+                self.assertEqual(asyncio.run(uploads.upload_image(upload, None)).status_code, 200)
                 with self.assertRaises(FileExistsError):
-                    asyncio.run(app.upload_image(upload, None))
+                    asyncio.run(uploads.upload_image(upload, None))
                 self.assertEqual(target.read_bytes(), b'1234')
 
     def read_connection(self, interrupt=False):
@@ -159,11 +160,11 @@ class HistoryDeliveryTests(unittest.TestCase):
                 if interrupt and event['type'] == 'history' and not socket.interrupted:
                     socket.interrupted = True
                     # A normal presence update and new message arrive mid-replay.
-                    await app.broadcast_status()
+                    await broadcast.broadcast_status()
                     live = self.messages.add('Ben', 'Live message', channel='work')
-                    await app.broadcast(live)
-        asyncio.run(app.websocket_endpoint(Socket()))
-        self.assertFalse(app.ws_clients)
+                    await broadcast.broadcast(live)
+        asyncio.run(ws.websocket_endpoint(Socket()))
+        self.assertFalse(state.ws_clients)
         return frames
 
     def test_live_message_and_status_do_not_change_history_boundary(self):

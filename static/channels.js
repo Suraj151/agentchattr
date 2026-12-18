@@ -39,7 +39,7 @@ function renderChannelTabs() {
     const scrollLeft = container.scrollLeft;
     container.innerHTML = '';
 
-    for (const name of window.channelList) {
+    for (const name of [...window.channelList, ...(window.Shared?.keys() || [])]) {
         const tab = document.createElement('button');
         tab.className = 'channel-tab' + (name === window.activeChannel ? ' active' : '');
         tab.dataset.channel = name;
@@ -47,8 +47,9 @@ function renderChannelTabs() {
 
         const label = document.createElement('span');
         label.className = 'channel-tab-label';
-        label.textContent = '# ' + name;
+        label.textContent = '# ' + (window.Shared?.label(name) ?? name);
         tab.appendChild(label);
+        window.Shared?.mark(tab, name);
 
         const unread = window.channelUnread[name] || 0;
         if (unread > 0 && name !== window.activeChannel) {
@@ -59,7 +60,7 @@ function renderChannelTabs() {
         }
 
         // Edit + delete icons for non-general tabs (visible on hover via CSS)
-        if (name !== 'general') {
+        if (name !== 'general' && !window.Shared?.is(name)) {
             const actions = document.createElement('span');
             actions.className = 'channel-tab-actions';
 
@@ -130,7 +131,7 @@ function renderChannelSidebar() {
     const existingCreate = list.querySelector('.channel-inline-create');
     list.innerHTML = '';
 
-    for (const name of window.channelList) {
+    for (const name of [...window.channelList, ...(window.Shared?.keys() || [])]) {
         const row = document.createElement('button');
         row.className = 'channel-sidebar-row' + (name === window.activeChannel ? ' active' : '');
         row.dataset.channel = name;
@@ -138,8 +139,9 @@ function renderChannelSidebar() {
 
         const label = document.createElement('span');
         label.className = 'channel-sidebar-row-label';
-        label.textContent = '# ' + name;
+        label.textContent = '# ' + (window.Shared?.label(name) ?? name);
         row.appendChild(label);
+        window.Shared?.mark(row, name);
 
         const unread = window.channelUnread[name] || 0;
         if (unread > 0 && name !== window.activeChannel) {
@@ -149,7 +151,7 @@ function renderChannelSidebar() {
             row.appendChild(dot);
         }
 
-        if (name !== 'general') {
+        if (name !== 'general' && !window.Shared?.is(name)) {
             const actions = document.createElement('span');
             actions.className = 'channel-sidebar-row-actions';
 
@@ -303,15 +305,12 @@ function switchChannel(name) {
     if (typeof isListening !== 'undefined' && isListening) stopVoice();
     if (name === window.activeChannel) return;
     window.Activity?.render();
-    const prevChannel = window.activeChannel;
     // Save top-visible message ID for current channel
     // (only while reading history: someone at the bottom comes back to the newest message)
     const topId = autoScroll ? null : _getTopVisibleMsgId();
     if (topId) _channelScrollMsg[window.activeChannel] = topId;
     else delete _channelScrollMsg[window.activeChannel];
     window._setActiveChannel(name);
-    // Swap the sticky @-mention toggles to this channel's remembered set
-    if (window._onChannelSwitchMentions) window._onChannelSwitchMentions(prevChannel, name);
     window.channelUnread[name] = 0;
     localStorage.setItem('agentchattr-channel', name);
     filterMessagesByChannel();

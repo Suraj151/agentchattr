@@ -106,16 +106,17 @@ def check_growth(samples, limits):
 
 
 async def server(seconds):
-    from wingsdesk.server import app
+    from wingsdesk.server import broadcast, state
+    from wingsdesk.server.routes import ws
     from test_history_delivery import HistoryDeliveryTests
     fixture = HistoryDeliveryTests()
     fixture.setUp()
     # unittest.mock retains every call. Non-recording stubs keep the measurement
     # about the application, even when a run lasts several hours.
     from types import SimpleNamespace
-    app.jobs = app.schedules = app.rules = SimpleNamespace(list_all=lambda: [])
-    app.agents = SimpleNamespace(get_status=dict)
-    app.router = SimpleNamespace(is_paused=lambda channel: False)
+    state.jobs = state.schedules = state.rules = SimpleNamespace(list_all=lambda: [])
+    state.agents = SimpleNamespace(get_status=dict)
+    state.router = SimpleNamespace(is_paused=lambda channel: False)
     live = weakref.WeakSet()
 
     class Page:
@@ -134,7 +135,7 @@ async def server(seconds):
         async def receive_text(self):
             self.ready.set()
             await self.close.wait()
-            raise app.WebSocketDisconnect()
+            raise ws.WebSocketDisconnect()
 
         async def send_text(self, raw):
             if self.slow:
@@ -147,17 +148,17 @@ async def server(seconds):
 
     async def cycle():
         pages = [Page(i == 0) for i in range(12)]
-        tasks = [asyncio.create_task(app.websocket_endpoint(p)) for p in pages]
+        tasks = [asyncio.create_task(ws.websocket_endpoint(p)) for p in pages]
         await asyncio.gather(*(p.ready.wait() for p in pages))
         for i in range(100):
-            await app.broadcast({"id": i, "text": "x" * (8192 if i % 10 else 65536)})
+            await broadcast.broadcast({"id": i, "text": "x" * (8192 if i % 10 else 65536)})
             if i % 20 == 0:
                 await asyncio.sleep(0)
         tasks[0].cancel()
         for page in pages[1:]:
             page.close.set()
         await asyncio.gather(*tasks, return_exceptions=True)
-        if any(p.n != 100 for p in pages[1:]) or app.ws_clients:
+        if any(p.n != 100 for p in pages[1:]) or state.ws_clients:
             raise AssertionError("Lost messages or retained websocket")
         if not tasks[0].cancelled() or any(t.exception() for t in tasks[1:]):
             raise AssertionError("Unexpected handler result")

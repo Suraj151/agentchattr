@@ -99,7 +99,7 @@ If you already stopped the server and reopened the app after updating, skip thes
 | Menu | Option | What it does |
 |---|---|---|
 | **Workspace** | Quick actions… (`Ctrl+K`) | Find tools, panel shortcuts, drafts and commands for connected agents |
-| | Workspaces… | Open a separate project window with its own chat, uploads, agent working folder and ports |
+| | New window… | Open a separate project window with its own chat, uploads, agent working folder and ports |
 | | Accounts… | Check provider sign-in, sign in or confirm sign-out |
 | | Terminal preview… | View a managed terminal snapshot privately. Some sensitive lines are hidden. Avoid screen sharing while reviewing it |
 | | Tests and runs… | Review, queue, cancel and rerun local tests. See the most recent 64 KiB of output per run |
@@ -137,9 +137,9 @@ If you already stopped the server and reopened the app after updating, skip thes
   time on this computer, keeps 20 runs in memory and stops active work on quit.
   Python uses the desktop environment. npm pre- and post-scripts are disabled.
   The local test runner is separate from chat jobs and remote build queues.
-- **Workspaces** opens a new window or focuses an existing project. A project
+- **New window…** opens a new window or focuses an existing project. A project
   gets separate chat data and terminals. Provider logins may still be shared.
-  For collaboration across computers, see [Team room setup](TEAM_ROOMS.md).
+  To invite someone in another window on this computer, see [Shared channels](TEAM_ROOMS.md).
 
 ### 2. Launch (every day)
 
@@ -887,7 +887,10 @@ Available models: `MiniMax-M3` (default), `MiniMax-M2.7`, `MiniMax-M2.7-highspee
 | File | Purpose |
 |------|---------|
 | `run.py` | Entry point — starts MCP + web server |
-| `wingsdesk/server/app.py` | FastAPI WebSocket server, REST endpoints, registration API, security middleware |
+| `wingsdesk/server/app.py` | Builds the web server: lists the feature files and connects the stores |
+| `wingsdesk/server/routes/` | The WebSocket and REST endpoints, one file per feature |
+| `wingsdesk/server/state.py` | The state those files share: stores, open pages, token, room settings |
+| `wingsdesk/server/security.py` | Token, origin and loopback checks for every request |
 | `wingsdesk/server/store.py` | JSONL message persistence with observer callbacks |
 | `wingsdesk/server/registry.py` | Runtime agent registry — slot assignment, identity claims, rename tracking |
 | `wingsdesk/server/jobs.py` | Job store — JSON persistence, status tracking, threaded conversations |
@@ -907,6 +910,42 @@ Available models: `MiniMax-M3` (default), `MiniMax-M2.7`, `MiniMax-M2.7-highspee
 | `config.toml` | All configuration (agents, ports, routing) |
 | `windows/start_*_yolo/bypass.bat` | Auto-approve launchers (Windows) |
 | `macos-linux/start_*_yolo/bypass.sh` | Auto-approve launchers (Mac/Linux) |
+
+### Where things live
+
+| Folder | What it holds |
+|---|---|
+| `wingsdesk/server/` | Chat server. `routes/` has one file per feature; the files beside it store data and do the shared work |
+| `wingsdesk/desktop/` | Desktop app: window, menus, setup |
+| `wingsdesk/agents/` | Starts the agent programs and reads their activity |
+| `wingsdesk/approvals/` | Permission requests and pairing. Keep new features out of here |
+| `wingsdesk/sharing/` | Shared channels: the host side, the guest side, files and pictures |
+| `wingsdesk/sharing/` | Channel membership, guest connections, shared files and avatars |
+| `wingsdesk/team/` | Legacy team service and credential storage |
+| `static/` | The page: one `.js` and one `.css` file per panel |
+| `tests/`, `tests/browser/` | Python tests, and tests that drive a real browser |
+
+**Add a route.** Create `wingsdesk/server/routes/notes.py`:
+
+```python
+"""Notes."""
+from fastapi import APIRouter
+from wingsdesk.server import state
+
+routes = APIRouter()
+
+@routes.get("/api/notes")
+async def get_notes():
+    return state.store.get_recent(10)
+```
+
+In `app.py`, add `notes` to the `routes` import and `app.include_router(notes.routes)` to the list. The security check covers it automatically; do not start a path with `/api/register`, `/api/deregister`, `/api/heartbeat` or `/api/roles`, which have their own rules. Always write `state.store`; importing `store` at the top of a file copies it before the server has set it. To tell open pages about a change, use `broadcast.py`. Events sent by a page arrive in `routes/ws.py`.
+
+**Add a panel.** Create `static/notes.js` and `static/notes.css`, and load both in `static/index.html`. `static/changes.js` is a good example. Raise the `?v=` number there whenever you change a file.
+
+**Add a desktop menu item.** Write it in its own file in `wingsdesk/desktop/`, then add one `menu.addAction(...)` line in `install()` in `actions.py`. Add it to `native_actions` too if Quick actions should find it.
+
+**Add a test.** Create `tests/test_notes.py`, replacing shared state with `patch.object(state, "store", ...)`. After adding or changing a route, run `.tools/desktop-qt/bin/python tests/test_route_contract.py --update` and check the difference it saves. Run everything with `.tools/desktop-qt/bin/python -m unittest discover -s tests`.
 
 ## Requirements
 

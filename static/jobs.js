@@ -1332,7 +1332,7 @@ function updateJobToggles(activeStatus) {
 
 function showCreateJob() {
     const list = document.getElementById('jobs-list');
-    if (!list) return;
+    if (!list || window.Shared?.blocked('Jobs')) return;
     // Remove existing form if any
     const existing = list.querySelector('.job-create-form');
     if (existing) { existing.remove(); return; }
@@ -1374,6 +1374,7 @@ async function submitCreateJob(btn) {
     const titleInput = form.querySelector('.job-create-title');
     const title = titleInput.value.trim();
     if (!title) { titleInput.focus(); return; }
+    if (window.Shared?.blocked('Jobs')) return;
     const bodyInput = form.querySelector('.job-create-body');
     const jobBody = bodyInput ? bodyInput.value.trim() : '';
 

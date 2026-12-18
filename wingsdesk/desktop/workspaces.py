@@ -80,6 +80,18 @@ def launch(room):
                             creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
 
 
+def position_workspace(window):
+    """Leave part of the main window visible even on a small screen."""
+    if not os.environ.get("AGENTCHATTR_WORKSPACE") or window.isMaximized() or window.isFullScreen():
+        return
+    area = window.screen().availableGeometry()
+    width = min(window.width(), max(window.minimumWidth(), area.width() - 112))
+    height = min(window.height(), max(window.minimumHeight(), area.height() - 112))
+    window.resize(width, height)
+    dx, dy = max(0, area.width() - width), max(0, area.height() - height)
+    window.move(area.x() + max(0, min(dx - 8, dx // 2 + 40)), area.y() + max(0, min(dy - 8, dy // 2 + 40)))
+
+
 def show_workspaces(ui, parent):
     """Choose an existing project. desktop.Instance focuses an already open room."""
     from qtpy import QtCore, QtWidgets as W
@@ -90,7 +102,7 @@ def show_workspaces(ui, parent):
         return
     try:
         room = plan(path)
-        if Path(ui.data_dir).resolve() == room.state / "data":
+        if ui is not None and Path(ui.data_dir).resolve() == room.state / "data":
             W.QMessageBox.information(parent, "Workspace", "This workspace is already open here.")
             return
         box = W.QMessageBox(parent)

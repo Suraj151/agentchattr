@@ -14,6 +14,11 @@ from pathlib import Path
 _HIDDEN_TYPES = frozenset({"leave"})
 
 
+def reserved_channel(channel):
+    """A remote membership key is never a destination for local history."""
+    return isinstance(channel, str) and channel.strip().casefold().startswith("shared-")
+
+
 class MessageStore:
     def __init__(self, path: str):
         self._path = Path(path)
@@ -51,6 +56,10 @@ class MessageStore:
                     continue
         self._next_id = max_id + 1
 
+    def next_id(self):
+        with self._lock:
+            return self._next_id
+
     def on_message(self, callback):
         """Register a callback(msg) called whenever a message is added."""
         self._callbacks.append(callback)
@@ -62,7 +71,9 @@ class MessageStore:
             uid: str | None = None,
             timestamp: float | None = None,
             time_str: str | None = None,
-            _bulk: bool = False) -> dict:
+            _bulk: bool = False, sharing: dict | None = None) -> dict:
+        if reserved_channel(channel):
+            raise ValueError("Shared channel messages must go through the guest connection")
         with self._lock:
             ts = timestamp if timestamp is not None else time.time()
             msg = {
@@ -76,6 +87,8 @@ class MessageStore:
                 "attachments": attachments or [],
                 "channel": channel,
             }
+            if sharing:
+                msg.update(sharing)
             if reply_to is not None:
                 msg["reply_to"] = reply_to
             if metadata:
@@ -266,10 +279,14 @@ class MessageStore:
                 if removed_ids:
                     self._save_todos()
             else:
+                removed_ids = {m["id"] for m in self._messages}
                 self._messages.clear()
                 self._path.write_text("")
                 self._todos.clear()
                 self._save_todos()
+
+        for callback in self._delete_callbacks:
+            callback(list(removed_ids))
 
     def rename_channel(self, old_name: str, new_name: str):
         """Migrate all messages from old_name to new_name."""
@@ -278,6 +295,10 @@ class MessageStore:
             for m in self._messages:
                 if m.get("channel") == old_name:
                     m["channel"] = new_name
+                    if m.get("shared_channel_id"):
+                        for file in m.get("attachments", []):
+                            if file.get("file_id"):
+                                file["url"] = f"/api/sharing/{new_name}/files/{file['file_id']}"
                     modified = True
             if modified:
                 self._rewrite_jsonl()
@@ -287,7 +308,7 @@ class MessageStore:
         with self._lock:
             count = 0
             for m in self._messages:
-                if m.get("sender") == old_name:
+                if m.get("sender") == old_name and m.get("origin") != "guest":
                     m["sender"] = new_name
                     count += 1
             if count:

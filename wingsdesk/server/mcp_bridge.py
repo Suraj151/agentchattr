@@ -15,6 +15,7 @@ from pathlib import Path
 
 from mcp.server.fastmcp import Context, FastMCP
 from wingsdesk.server.mention_watch import MentionWatch
+from wingsdesk.server.store import reserved_channel
 
 log = logging.getLogger(__name__)
 
@@ -209,6 +210,8 @@ def chat_send(
     # Final fallback if still nothing: original 'general' behavior.
     if not channel and not job_id:
         channel = "general"
+    if reserved_channel(channel):
+        return "Error: use the shared channel connection for this destination."
     # Block pending instances (identity not yet confirmed)
     if registry and registry.is_pending(sender):
         return "Error: identity not confirmed. Call chat_claim(sender=your_base_name) to get your identity."
@@ -317,9 +320,15 @@ def chat_send(
         msg_type = "decision"
         metadata = {"choices": clean_choices, "resolved": False}
 
+    from wingsdesk.server import state
+    sharing = {}
+    if state.sharing and state.sharing.store is store and msg_type == "chat":
+        room = state.sharing.rooms.get(channel)
+        if room and sender in state.sharing.agents():
+            sharing["sharing"] = dict(origin="agent", shared_channel_id=room, member_id="owner")
     msg = store.add(sender, message.strip(), attachments=attachments,
                     reply_to=reply_id, channel=channel,
-                    msg_type=msg_type, metadata=metadata)
+                    msg_type=msg_type, metadata=metadata, **sharing)
     with _presence_lock:
         _presence[sender] = time.time()
     return _sent(sender, msg, channel, f"Sent (id={msg['id']})")
@@ -391,6 +400,8 @@ def _serialize_messages(msgs: list[dict]) -> str:
             "time": m["time"],
             "channel": m.get("channel", "general"),
         }
+        if m.get("origin") == "guest":
+            entry.update(origin="guest", member_id=m.get("member_id"))
         if m.get("attachments"):
             entry["attachments"] = _resolve_attachments(m["attachments"])
         if m.get("reply_to") is not None:
@@ -856,8 +867,8 @@ def chat_set_hat(sender: str, svg: str, target: str = "", ctx: Context | None = 
     if err:
         return err
     hat_owner = target.strip() if target.strip() else sender
-    from wingsdesk.server import app
-    err = app.set_agent_hat(hat_owner, svg)
+    from wingsdesk.server import hats
+    err = hats.set_agent_hat(hat_owner, svg)
     if err:
         return f"Error: {err}"
     if hat_owner != sender:

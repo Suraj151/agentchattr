@@ -22,6 +22,25 @@ class WorkspaceTests(unittest.TestCase):
         self.patch_home.start()
         self.addCleanup(self.patch_home.stop)
 
+    def test_window_title_and_position(self):
+        from wingsdesk.desktop.ui import Snapshot, window_title
+        from unittest.mock import Mock
+        window = Mock()
+        window.isMaximized.return_value = window.isFullScreen.return_value = False
+        area = window.screen().availableGeometry()
+        area.x.return_value, area.y.return_value = -1600, 28
+        area.width.return_value, area.height.return_value = 1600, 900
+        window.width.return_value, window.height.return_value = 1548, 873
+        window.minimumWidth.return_value, window.minimumHeight.return_value = 720, 520
+        with patch.dict(os.environ, AGENTCHATTR_WORKSPACE=str(self.project)):
+            self.assertEqual(window_title(Snapshot()), self.project.name + " – WingsDesk")
+            ws.position_workspace(window)
+            window.resize.assert_called_once_with(1488, 788)
+            window.move.assert_called_once_with(-1504, 124)
+        with patch.dict(os.environ, AGENTCHATTR_WORKSPACE=""):
+            ws.position_workspace(window)
+            self.assertEqual(window.move.call_count, 1)
+
     def test_port_collision_retries_whole_group(self):
         with patch.object(ws.socket, "socket") as sock:
             bind = sock.return_value.__enter__.return_value.bind

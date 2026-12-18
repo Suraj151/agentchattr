@@ -14,7 +14,6 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "tests" / "browser"))
 from live_harness import LiveRoom  # noqa: E402
-from team_panel import FAKE as TEAM  # noqa: E402
 
 OUT = ROOT / "docs" / "images"
 DIFF = "\n".join(["@@ -12,6 +12,9 @@ function showRecipe(recipe) {", "   const page = document.querySelector('#recipe');",
@@ -83,7 +82,7 @@ class Shots:
 def main():
     OUT.mkdir(parents=True, exist_ok=True)
     with LiveRoom(1180, 720) as room:
-        for source in (AGENTS, CHANGES, TEAM.replace('EW Sim', 'Recipe site').replace('127.0.0.1:8310', 'maya-laptop:8310')):
+        for source in (AGENTS, CHANGES):
             room.call("Page.addScriptToEvaluateOnNewDocument", source=source)
         room.open_page()
         agents = {n: t for n, t in (room.register("claude"), room.register("codex"))}
@@ -135,17 +134,6 @@ def main():
         room.js("toggleJobsPanel()")
         s.still("jobs.png")
         room.js("toggleJobsPanel()")
-
-        room.js("Team.toggle()")
-        time.sleep(.4)
-        room.js("__team.joined = true; __team.agents[0].shared = true; __team.members[0].agents = ['claude']")
-        room.js("(() => { const i = document.querySelector('#team-panel input, #team-panel textarea'); i.value = 'http://maya-laptop:8310/#demo'; i.dispatchEvent(new Event('input', {bubbles: true})); })()")
-        time.sleep(1)
-        room.js("[...document.querySelectorAll('#team-panel button')].find(b => /^join/i.test(b.textContent.trim()))?.click()")
-        time.sleep(.8)
-        room.js("__team.push('Morning! My Codex is checking the phone layout.'); __team.push('Great, my Claude just finished the recipe page.', 'maya', 'm1')")
-        s.still("team.png")
-        room.js("Team.toggle(false)")
 
         room.js("document.querySelector('#local-search-toggle').click()")
         time.sleep(.3)

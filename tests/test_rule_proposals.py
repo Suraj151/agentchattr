@@ -8,7 +8,8 @@ from pathlib import Path
 from unittest.mock import Mock, patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from wingsdesk.server import app
+from wingsdesk.server import state
+from wingsdesk.server.routes import cards
 from wingsdesk.server.rules import RuleStore
 from wingsdesk.server.store import MessageStore
 
@@ -24,7 +25,7 @@ def resolve(message, action):
     request = Mock()
     async def body(): return {'action': action}
     request.json = body
-    return asyncio.run(app.resolve_rule_proposal(message['id'], request))
+    return asyncio.run(cards.resolve_rule_proposal(message['id'], request))
 
 
 class RuleProposalTests(unittest.TestCase):
@@ -34,9 +35,9 @@ class RuleProposalTests(unittest.TestCase):
         self.tmp_path = Path(self.stack.enter_context(tempfile.TemporaryDirectory()))
         rules = RuleStore(str(self.tmp_path / 'rules.json'))
         messages = MessageStore(str(self.tmp_path / 'messages.jsonl'))
-        self.stack.enter_context(patch.object(app, 'rules', rules))
-        self.stack.enter_context(patch.object(app, 'store', messages))
-        self.stack.enter_context(patch.object(app, 'ws_clients', set()))
+        self.stack.enter_context(patch.object(state, 'rules', rules))
+        self.stack.enter_context(patch.object(state, 'store', messages))
+        self.stack.enter_context(patch.object(state, 'ws_clients', set()))
         self.stores = rules, messages
 
     def test_more_than_fifty_rules_activate_and_survive_reload(self):
@@ -79,7 +80,7 @@ class RuleProposalTests(unittest.TestCase):
                 if action == 'dismiss':
                     assert resolve(message, action)['metadata']['status'] == 'dismissed'
                 else:
-                    result = asyncio.run(app.demote_rule_proposal(message['id']))
+                    result = asyncio.run(cards.demote_rule_proposal(message['id']))
                     assert result['type'] == 'chat'
                     assert result['metadata'] == {}
 

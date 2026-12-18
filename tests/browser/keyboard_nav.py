@@ -6,7 +6,7 @@ At 1280px and 375px: from the top of a fresh page, press Tab up to 300 times and
   - focus lands on something visible,
   - no focus trap: Tab never sticks on one element, and focus never cycles in a subset that cuts off the rest of
     the page (an open modal dialog trapping focus is correct and allowed).
-Then each header panel/dialog (Agents, Approvals, Settings, Help menu, Help guide, Changes, Team) is opened from its
+Then each header panel/dialog (Agents, Approvals, Settings, Help menu, Help guide, Changes, Members) is opened from its
 header button and closed with Escape (or the close control if Escape does nothing); focus must return to a sensible
 place (the opener, or the composer) without JS errors.
 
@@ -132,7 +132,7 @@ PANELS = [
     ("Help menu", "#help-btn", "key", "!!document.querySelector('#help-menu:not([hidden])')"),
     ("Help guide", "#help-btn", "toggleHelp()", "!!document.querySelector('#help-guide')"),
     ("Changes", "#changes-toggle", "Changes.toggle(true)", "!!document.querySelector('#changes-panel:not(.hidden)')"),
-    ("Team", "#team-toggle", "Team.toggle(true)", "!!document.querySelector('#team-panel:not(.hidden)')"),
+    ("Members", "#members-btn", "key", "!!document.querySelector('#members-dialog[open]')"),
 ]
 CLOSE_CONTROL = r"""
 (open => {

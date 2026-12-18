@@ -232,7 +232,9 @@ def tooltip(snap: Snapshot) -> str:
 
 def window_title(snap: Snapshot) -> str:
     n = len(snap.waiting) if snap.ok else 0
-    return f"{TITLE} ({n} waiting)" if n else TITLE
+    name = Path(os.environ.get("AGENTCHATTR_WORKSPACE", "")).name
+    title = f"{name} – {TITLE}" if name else TITLE
+    return f"{title} ({n} waiting)" if n else title
 
 
 def quit_message(snap: Snapshot, owns_server: bool = False) -> str:
@@ -526,7 +528,7 @@ class DesktopUi:
         self._asking = threading.Event()
         self._thread: threading.Thread | None = None
         self.api = DesktopApi(self)
-        self.window = window_factory(TITLE, server_url, js_api=self.api,
+        self.window = window_factory(window_title(self.snapshot), server_url, js_api=self.api,
                                      width=1280, height=860, min_size=(720, 520))
         self.window.events.closing += self._on_closing
 

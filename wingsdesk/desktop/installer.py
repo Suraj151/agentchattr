@@ -41,7 +41,7 @@ def _linux_command_matches(command):
 
 
 def refresh_linux_shortcut(display_name, icon_path):
-    """Update only the main label and icon of this install's existing launcher.
+    """Refresh the label, icon and New window action of this install's existing launcher.
 
     Return True on replacement. Leave missing, ambiguous or foreign entries
     alone. Installation and launch flags remain the installer's responsibility.
@@ -67,16 +67,24 @@ def refresh_linux_shortcut(display_name, icon_path):
         return False
     indices = {}
     main = False
+    seen_exec = False
     for index, line in enumerate(lines):
         if line.startswith("["):
             main = line.strip() == "[Desktop Entry]"
+            seen_exec = False
+        elif line.partition("=")[0].strip() == "Exec" and "=" in line:
+            if seen_exec:
+                return False
+            seen_exec = True
+            if main:
+                indices["Exec"] = index
         elif main and not line.startswith("#") and "=" in line:
             key = line.partition("=")[0].strip()
-            if key in ("Type", "Exec", "Name", "Icon"):
+            if key in ("Type", "Name", "Icon", "Actions"):
                 if key in indices:
                     return False
                 indices[key] = index
-    if len(indices) != 4 or lines[indices["Type"]].strip() != "Type=Application":
+    if not {"Type", "Exec", "Name", "Icon"} <= indices.keys() or lines[indices["Type"]].strip() != "Type=Application":
         return False
     if not _linux_command_matches(lines[indices["Exec"]].rstrip("\r\n")):
         return False
@@ -88,6 +96,19 @@ def refresh_linux_shortcut(display_name, icon_path):
         new = key + "=" + value.replace("\\", "\\\\") + ending
         changed |= lines[i] != new
         lines[i] = new
+    if not any(line.strip() == "[Desktop Action NewWindow]" for line in lines):
+        nl = "\r\n" if lines[0].endswith("\r\n") else "\n"
+        command = lines[indices["Exec"]].rstrip("\r\n")
+        if "Actions" in indices:
+            i = indices["Actions"]
+            actions = lines[i].partition("=")[2].strip().split(";")
+            actions = [a for a in actions if a and a != "NewWindow"]
+            lines[i] = "Actions=" + ";".join(actions + ["NewWindow"]) + ";" + nl
+        else:
+            lines.insert(indices["Exec"], "Actions=NewWindow;" + nl)
+        lines.extend([nl, "[Desktop Action NewWindow]" + nl, "Name=New window…" + nl,
+                      command + " --new-window" + nl])
+        changed = True
     if not changed:
         return False
     out = tempfile.NamedTemporaryFile(dir=path.parent, delete=False)
@@ -179,7 +200,9 @@ def shortcut(python, *, services=False, extra=()):
     command = " ".join(map(desktop_arg, args))
     path.write_text("[Desktop Entry]\nType=Application\nName=WingsDesk\n"
                     f"Exec={command}\nIcon={ROOT / 'static/wingsdesk.png'}\n"
-                    "Terminal=false\nCategories=Network;Chat;\n", encoding="utf-8")
+                    "Terminal=false\nCategories=Network;Chat;\nActions=NewWindow;\n\n"
+                    "[Desktop Action NewWindow]\nName=New window…\n"
+                    f"Exec={command} --new-window\n", encoding="utf-8")
     path.chmod(0o755)
     return _finish_linux_upgrade(path)
 

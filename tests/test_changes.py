@@ -5,7 +5,8 @@ import tempfile
 import unittest
 from unittest.mock import Mock, patch
 
-from wingsdesk.server import app
+from wingsdesk.server import state
+from wingsdesk.server.routes import overview
 from wingsdesk.server import changes
 
 
@@ -26,6 +27,45 @@ class ChangesTests(unittest.TestCase):
 
     def read(self, path=None):
         return changes.collect(self.config, self.instances, "a", path)
+
+    def test_separate_scopes(self):
+        def view(scope, path=None):
+            return changes.collect(self.config, self.instances, "a", path, scope=scope)
+        file = self.root / "item"
+        file.write_text("original\n")
+        self.git("add", ".")
+        self.git("commit", "-qm", "base")
+        file.write_text("index\n")
+        self.git("add", ".")
+        file.write_text("original\n")
+        self.assertFalse(view("all")["files"])
+        self.assertIn("+index", view("staged", "item")["diff"])
+        self.assertIn("-index", view("unstaged", "item")["diff"])
+        (self.root / "new").write_text("new")
+        self.assertEqual(len(view("staged")["files"]), 1)
+        self.assertEqual(len(view("unstaged")["files"]), 2)
+        with self.assertRaises(changes.ChangesError):
+            view("staged", "new")
+        file.unlink()
+        self.assertIn("-index", view("unstaged", "item")["diff"])
+        with self.assertRaises(changes.ChangesError):
+            view("--cached")
+
+    def test_scope_route_for_missing_staged_addition(self):
+        file = self.root / "added"
+        file.write_text("only in index\n")
+        self.git("add", ".")
+        file.unlink()
+        request = Mock(headers={"x-session-token": "test"})
+        request.client.host = "127.0.0.1"
+        with patch.object(state, "session_token", "test"), patch.object(state, "config", self.config), \
+                patch.object(state, "registry", Mock(get_all=lambda: self.instances)):
+            for scope, prefix in (("staged", b"+"), ("unstaged", b"-")):
+                response = asyncio.run(overview.folder_changes(request, "a", "added", scope=scope))
+                self.assertEqual(response.status_code, 200)
+                self.assertIn(prefix + b"only in index", response.body)
+            response = asyncio.run(overview.folder_changes(request, "a", scope="invalid"))
+            self.assertEqual(response.status_code, 400)
 
     def test_nested_and_literal_paths(self):
         file = self.root / "[a]"
@@ -109,12 +149,12 @@ class ChangesTests(unittest.TestCase):
 
     def test_local_only(self):
         request = Mock(headers={"x-session-token": "test"})
-        with patch.object(app, "session_token", "test"), patch.object(app, "config", self.config), \
-                patch.object(app, "registry", Mock(get_all=lambda: self.instances)):
+        with patch.object(state, "session_token", "test"), patch.object(state, "config", self.config), \
+                patch.object(state, "registry", Mock(get_all=lambda: self.instances)):
             for host, token, code in [("remote", "test", 403), ("127.0.0.1", "", 403),
                                       ("127.0.0.1", "test", 200)]:
                 request.client.host = host
                 request.headers["x-session-token"] = token
-                response = asyncio.run(app.folder_changes(request, "a"))
+                response = asyncio.run(overview.folder_changes(request, "a"))
                 self.assertEqual(response.status_code, code)
                 self.assertEqual(response.headers["cache-control"], "no-store")

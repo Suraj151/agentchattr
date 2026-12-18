@@ -1,0 +1,829 @@
+"""Channels that other people shared with this person.
+
+Each membership has its own credential, connection and long poll. The host is not trusted: every reply is
+bounded and checked, and only known fields go on to the page. Messages and files are stored on the host's
+computer only: here they pass through memory to the open pages, and nothing writes them to disk. They never
+enter this computer's chat store, router or agents; nothing here imports them.
+"""
+import asyncio
+import json
+import logging
+import os
+from pathlib import Path
+import random
+import re
+import secrets
+import tempfile
+import time
+from urllib.parse import quote, urlsplit
+
+from wingsdesk.team.credentials import CredentialStore
+
+log = logging.getLogger(__name__)
+
+PREFIX = "shared-"
+KEY = re.compile(r"shared-[0-9a-f]{16}")
+CHANNELS = 20                                  # Memberships
+KEEP, KEEP_CHARS = 500, 2_000_000              # Newest messages kept in memory, for each membership
+REPLY_BYTES = 4 * 1024 * 1024
+TEXT, NAME, MEMBERS, AGENTS = 65536, 64, 500, 64
+FILES = 20                                     # For one message
+FILE_BYTES = 100 * 1024 * 1024                 # The host sets the normal limit; this one always holds
+FILE_TIME, TRANSFERS = 600, 4                  # Seconds for one upload; transfers at once for each membership
+PICTURE_BYTES, PICTURE_SIDE = 64 * 1024, 128   # A person's own picture (PNG)
+WAIT, TIMEOUT, RETRY_MAX = 15, 8, 60           # Seconds
+HIGHEST = 2 ** 53 - 1                          # Larger numbers change in JavaScript
+_SECRET = re.compile(r"[A-Za-z0-9_-]{16,128}")
+_TOKEN = re.compile(r"[\x21-\x7e]{16,512}")
+_USERNAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{0,31}")
+_FILE = re.compile(r"[A-Za-z0-9_-]{1,128}(\.[A-Za-z0-9_-]{1,32})?")
+_FORM = re.compile(r"multipart/form-data; ?boundary=[A-Za-z0-9'()+_,./:=?\"-]{1,80}")
+# Only these can be shown in the page. Everything else, also SVG and HTML, is a download.
+IMAGES = {"image/png", "image/jpeg", "image/gif", "image/webp", "image/bmp"}
+
+
+class SharedError(Exception):
+    """A plain sentence for the page, and its HTTP status. Never contains what the host sent."""
+    def __init__(self, status, text, **more):
+        super().__init__(text)
+        self.status, self.more = status, more
+
+
+class Refused(Exception):
+    """The host answered with an error status."""
+    def __init__(self, status):
+        super().__init__(status)
+        self.status = status
+
+
+class Offline(Exception):
+    """No answer, or one that is not a valid answer."""
+
+
+# --- checks on what the page and the host send ---
+
+def _line(value, most=NAME):
+    """One line of visible text, or None."""
+    if not isinstance(value, str) or not 0 < len(value) <= most or not value.strip() or not value.isprintable():
+        return None
+    return value
+
+
+def _id(value, most=128):
+    return value if isinstance(value, str) and 0 < len(value) <= most and value.isascii() and value.isprintable() else None
+
+
+def _need(value):
+    if value is None:
+        raise Offline
+    return value
+
+
+def _number(value):
+    return value if type(value) is int and 0 <= value <= HIGHEST else None
+
+
+def parse_invite(invite):
+    """(address, secret). In this version the host is a program on this computer, so only loopback is accepted."""
+    try:
+        if not isinstance(invite, str) or len(invite) > 512:
+            raise ValueError
+        invite = invite.strip()
+        if not invite.isascii() or not invite.isprintable() or " " in invite or "\\" in invite:
+            raise ValueError
+        url = urlsplit(invite)
+        if (url.scheme != "http" or url.hostname not in ("127.0.0.1", "::1") or url.username is not None
+                or url.password is not None or url.path not in ("", "/") or url.query or not url.port
+                or not _SECRET.fullmatch(url.fragment)):
+            raise ValueError
+    except ValueError:
+        raise SharedError(400, "This is not a complete invite. Copy the whole invite and paste it again.") from None
+    host = "[::1]" if url.hostname == "::1" else url.hostname
+    return f"http://{host}:{url.port}", url.fragment
+
+
+def _saved_url(url):
+    """The same rule for an address read back from storage."""
+    try:
+        return parse_invite(f"{url}/#{'x' * 16}")[0] == url
+    except SharedError:
+        return False
+
+
+def is_picture(data):
+    """A small PNG, judged by its own header."""
+    return (len(data) <= PICTURE_BYTES and data[:16] == b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR" and len(data) > 24
+            and all(0 < int.from_bytes(data[i:i + 4]) <= PICTURE_SIDE for i in (16, 20)))
+
+
+def _file(raw):
+    """The known fields of one attachment, or None."""
+    if not isinstance(raw, dict) or not isinstance(raw.get("file_id"), str) or not _FILE.fullmatch(raw["file_id"]):
+        return None
+    name, size, mime = _line(raw.get("name"), 255), _number(raw.get("size")), raw.get("mime")
+    if name is None or size is None:
+        return None
+    mime = mime if isinstance(mime, str) and re.fullmatch(r"[a-z0-9.+-]{1,64}/[a-z0-9.+-]{1,100}", mime) else None
+    return {"file_id": raw["file_id"], "name": name, "size": size, "mime": mime or "application/octet-stream",
+            "kind": "image" if mime in IMAGES else "file"}
+
+
+def _message(raw, channel):
+    """The known fields of one message, or None when it cannot be shown."""
+    if not isinstance(raw, dict):
+        return None
+    number, sender, text = _number(raw.get("id")), _line(raw.get("sender")), raw.get("text")
+    if (number is None or sender is None or not isinstance(text, str) or len(text) > TEXT
+            or raw.get("type", "chat") != "chat"):
+        return None
+    kind, when = raw.get("kind"), raw.get("timestamp")
+    message = {"id": number, "sender": sender, "text": text, "time": _line(raw.get("time"), 40), "type": "chat",
+               "channel": channel, "member_id": _id(raw.get("member_id")), "client_id": _id(raw.get("client_id")),
+               "kind": kind if kind in ("person", "agent", "system") else "person",
+               "owner_member_id": _id(raw.get("owner_member_id"))}
+    # Seconds since 1970, from 2000 to a day ahead (clocks differ). Left out when unusable, never made up.
+    if type(when) in (int, float) and 946_684_800 <= when <= time.time() + 86400:
+        message["timestamp"] = when
+    if _number(raw.get("reply_to")) is not None:
+        message["reply_to"] = raw["reply_to"]
+    files = raw.get("attachments")
+    if isinstance(files, list) and (files := [f for f in map(_file, files[:FILES]) if f]):
+        message["attachments"] = files
+    return message
+
+
+def _members(raw):
+    if not isinstance(raw, list) or len(raw) > MEMBERS:
+        raise Offline
+    people = []
+    for m in raw:
+        if not isinstance(m, dict) or not isinstance(m.get("agents", []), list):
+            raise Offline
+        person = {"member_id": _need(_id(m.get("member_id"))), "name": _need(_line(m.get("name"))),
+                  "role": "owner" if m.get("role") == "owner" else "member",
+                  "agents": [a for a in m.get("agents", [])[:AGENTS] if _line(a)]}
+        picture = m.get("avatar_rev")
+        if _number(picture) is not None or _id(picture):
+            person["avatar_rev"] = picture
+        people.append(person)
+    return people
+
+
+class Link:
+    """One host address, with or without a credential. No proxies and no redirects."""
+
+    def __init__(self, url, token="", transport=None):
+        import httpx
+        self.url, self._token = url, token
+        self.client = httpx.AsyncClient(base_url=url, trust_env=False, follow_redirects=False, transport=transport,
+                                        timeout=TIMEOUT, limits=httpx.Limits())
+
+    def headers(self, **more):
+        headers = {"Accept-Encoding": "identity", **more}
+        if self._token:
+            headers["Authorization"] = "Bearer " + self._token
+        return headers
+
+    @staticmethod
+    def check(status):
+        if 400 <= status < 500 or status == 507:
+            raise Refused(status)
+        if status != 200:
+            raise Offline  # Also a redirect, which is never followed.
+
+    async def read(self, method, route, *, most=None, wait=0, total=None, headers=None, **body):
+        """One bounded reply."""
+        import httpx
+        most = most or REPLY_BYTES
+        try:
+            async with asyncio.timeout(total or TIMEOUT + wait + 1):
+                async with self.client.stream(method, route, headers=self.headers(**(headers or {})),
+                                              timeout=TIMEOUT + wait, **body) as response:
+                    self.check(response.status_code)
+                    raw = bytearray()
+                    async for chunk in response.aiter_raw(65536):
+                        if len(raw) + len(chunk) > most:
+                            raise Offline
+                        raw.extend(chunk)
+                    return bytes(raw)
+        except (httpx.HTTPError, httpx.InvalidURL, TimeoutError, RuntimeError):
+            raise Offline from None
+
+    async def call(self, method, route, body=None, **options):
+        try:
+            result = json.loads(await self.read(method, route, json=body, **options))
+        except (ValueError, RecursionError):
+            raise Offline from None
+        if not isinstance(result, dict):
+            raise Offline
+        return result
+
+
+class Download:
+    """One file on its way from the host to the page, piece by piece. Call close() when done."""
+
+    def __init__(self, response, name, transfers):
+        self.response, self.transfers = response, transfers
+        mime = response.headers.get("content-type", "").split(";")[0].strip().lower()
+        image = mime in IMAGES
+        size = response.headers.get("content-length", "")
+        self.size = int(size) if re.fullmatch(r"[0-9]{1,15}", size) else None
+        self.headers = {
+            "Content-Type": mime if image else "application/octet-stream", "Cache-Control": "no-store",
+            "X-Content-Type-Options": "nosniff", "Content-Security-Policy": "default-src 'none'; sandbox",
+            "Content-Disposition": f"{'inline' if image else 'attachment'}; filename*=UTF-8''{quote(name, safe='')}"}
+        if self.size is not None:
+            self.headers["Content-Length"] = str(self.size)
+
+    async def chunks(self):
+        sent = 0
+        async for chunk in self.response.aiter_raw(65536):
+            sent += len(chunk)
+            if sent > (FILE_BYTES if self.size is None else self.size):
+                raise Offline
+            yield chunk
+
+    async def close(self):
+        if self.transfers:
+            self.transfers.release()
+            self.transfers = None
+            await self.response.aclose()
+
+
+class Membership:
+    def __init__(self, guest, key, link, row, saved=True):
+        self.guest, self.key, self.link, self.saved = guest, key, link, saved
+        self.member_id, self.name = row["member_id"], row["name"]
+        self.channel, self.owner, self.channel_id = row["channel"], row["owner"], row.get("channel_id")
+        self.members, self.allow_agents, self.status = [], False, "offline"
+        self.last = self.revision = None   # Newest message seen; the host's version of the channel
+        self.messages, self.chars = {}, 0  # ID -> message, oldest first
+        self.complete = False              # Memory reaches back to the first message
+        self.gone = {}                     # Removed IDs, so a late reply cannot bring one back
+        self.wake, self.ready, self.older = asyncio.Event(), asyncio.Event(), asyncio.Lock()
+        self.transfers = asyncio.Semaphore(TRANSFERS)
+        self.picture = None    # What the host has of this person's picture: (picture or None,)
+        self.task = None
+
+    def public(self):
+        return {"key": self.key, "channel": self.channel, "owner": self.owner,
+                "me": {"member_id": self.member_id, "name": self.name}, "members": self.members,
+                "allow_agents": self.allow_agents, "status": self.status}
+
+    def row(self):
+        return {"key": self.key, "member_id": self.member_id, "name": self.name, "channel": self.channel,
+                "owner": self.owner, "channel_id": self.channel_id}
+
+    # --- reading from the host ---
+    async def fetch(self, since, wait=0):
+        params = {"since": since, "wait": wait}
+        if self.revision is not None:
+            params["revision"] = self.revision
+        raw = await self.link.call("GET", "/sync", params=params, wait=wait)
+        channel = _need(_line(raw.get("channel")))
+        rows, removed, revision = raw.get("messages"), raw.get("removed", []), raw.get("revision")
+        if (not isinstance(rows, list) or len(rows) > 1000 or not isinstance(removed, list)
+                or type(raw.get("more")) is not bool
+                or not (revision is None or _number(revision) is not None or _id(revision))):
+            raise Offline
+        channel_id = _id(raw.get("channel_id"))
+        if self.channel_id and channel_id and channel_id != self.channel_id:
+            raise Offline  # Another channel than the one this person joined.
+        removed = [i for i in removed if _number(i) is not None]
+        # An unreadable message is left out, but its number still counts, so it cannot hold up the rest.
+        numbers = [n for m in rows if isinstance(m, dict) and (n := _number(m.get("id"))) is not None and n > since]
+        if raw["more"] and not numbers:
+            raise Offline  # Asking again would never end.
+        found = {m["id"]: m for m in (_message(r, channel) for r in rows) if m and m["id"] > since}
+        for number in (*self.gone, *removed):
+            found.pop(number, None)
+        return {"channel": channel, "owner": _need(_line(raw.get("owner"))), "members": _members(raw.get("members")),
+                "allow_agents": raw.get("allow_agents") is True, "removed": removed, "revision": revision,
+                "messages": [found[i] for i in sorted(found)], "more": raw["more"],
+                "end": max(numbers, default=since)}
+
+    async def newest(self):
+        """The newest page of a channel just opened, without reading all of a long history."""
+        reply = await self.fetch(0)
+        if not reply["more"]:
+            self.complete = True
+            return reply
+        low, high, step = reply["end"], None, 200
+        for _ in range(80):
+            at = low + step if high is None else (low + high) // 2
+            step *= 2
+            page = await self.fetch(at)
+            if page["end"] == at:  # Nothing after this number.
+                high = at
+            elif page["more"]:
+                low = page["end"]
+            else:
+                return page
+            if high is not None and low >= high:
+                high, step = None, 200  # Changed meanwhile.
+        raise Offline
+
+    async def before(self, first, count):
+        """Up to `count` messages just before number `first`, and whether the history starts there."""
+        found, span, budget = [], max(2 * count, 100), 40
+        while first > 0 and budget:
+            since, part = max(0, first - 1 - span), []
+            at = since
+            while budget:
+                budget -= 1
+                page = await self.fetch(at)
+                part += [m for m in page["messages"] if m["id"] < first]
+                part = part[-count - 1:]
+                if not page["more"] or page["end"] >= first - 1:
+                    break
+                at = page["end"]
+            else:
+                break  # This part is not complete, so it would leave a hole.
+            found = part + found
+            if since == 0:
+                return found[-count:], len(found) <= count
+            if len(found) >= count:
+                return found[-count:], False
+            first = since + 1
+            span *= 4  # Numbers can be far apart when the host shares many channels.
+        return found[-count:], first <= 0
+
+    async def history(self, before, limit):
+        if self.last is None and self.status != "removed":  # Just joined or opened.
+            try:
+                await asyncio.wait_for(self.ready.wait(), 5)
+            except asyncio.TimeoutError:
+                raise SharedError(502, Guest.UNREACHABLE) from None
+        if self.status == "removed":
+            return {"messages": [], "more": False}
+        rows = [m for m in self.messages.values() if before is None or m["id"] < before]
+        more = len(rows) > limit or not self.complete
+        rows = rows[-limit:]
+        if len(rows) < limit and not self.complete:
+            first = rows[0]["id"] if rows else before if before is not None else self.last + 1
+            try:
+                async with self.older:
+                    earlier, start = await self.before(first, limit - len(rows))
+                rows, more = [m for m in earlier if m["id"] not in self.gone] + rows, not start
+            except Offline:
+                if not rows:
+                    raise SharedError(502, Guest.UNREACHABLE) from None
+            except Refused as refused:
+                self.refused(refused)
+                if self.status == "removed":
+                    return {"messages": [], "more": False}
+        return {"messages": rows, "more": more}
+
+    # --- keeping up ---
+    def keep(self, rows):
+        for m in rows:
+            self.messages[m["id"]] = m
+            self.chars += len(m["text"])
+        while len(self.messages) > KEEP or self.chars > KEEP_CHARS:
+            self.chars -= len(self.messages.pop(next(iter(self.messages)))["text"])
+            self.complete = False
+
+    async def take(self, reply):
+        """Applies one checked reply and tells the open pages what is new."""
+        was = self.public()
+        self.channel, self.owner, self.members = reply["channel"], reply["owner"], reply["members"]
+        self.name = next((m["name"] for m in self.members if m["member_id"] == self.member_id), self.name)
+        self.allow_agents, self.status = reply["allow_agents"], "live"
+        removed = [i for i in reply["removed"] if i not in self.gone]
+        for number in removed:
+            self.gone[number] = True
+            old = self.messages.pop(number, None)
+            if old:
+                self.chars -= len(old["text"])
+        while len(self.gone) > 20000:
+            del self.gone[next(iter(self.gone))]
+        rows = [m for m in reply["messages"] if self.last is None or m["id"] > self.last]
+        self.last = max(self.last or 0, reply["end"])
+        self.revision = reply["revision"]
+        self.keep(rows)
+        self.ready.set()
+        if was != self.public():
+            if (was["channel"], was["owner"]) != (self.channel, self.owner):
+                await self.guest.save_index()
+            await self.guest.announce()
+        if removed:
+            await self.guest.send({"type": "shared_removed", "key": self.key, "ids": removed})
+        if rows:
+            await self.guest.send({"type": "shared_messages", "key": self.key, "messages": rows})
+
+    async def send_picture(self):
+        """Gives the host this person's picture when it changed. A host without pictures shows letters."""
+        picture = self.guest.picture()
+        if self.picture is None and picture is None:
+            me = next((m for m in self.members if m["member_id"] == self.member_id), {})
+            if "avatar_rev" not in me:
+                self.picture = (None,)
+        if self.picture == (picture,):
+            return
+        try:
+            if picture is None:
+                await self.link.read("DELETE", "/avatar")
+            else:
+                await self.link.read("PUT", "/avatar", content=picture, headers={"Content-Type": "image/png"})
+        except Refused as refused:
+            if refused.status == 429:
+                return  # The next round tries again.
+        except Offline:
+            return
+        self.picture = (picture,)
+
+    def refused(self, refused):
+        if refused.status in (401, 403, 410):
+            # The credential stays until the person removes the channel: another program that answers on
+            # this port for a while must not be able to end a membership.
+            self.status = "removed"
+            self.messages.clear()
+            self.members, self.chars, self.allow_agents = [], 0, False
+            self.ready.set()
+
+    async def follow(self):
+        """One request at a time, until the person leaves, is removed, or WingsDesk closes."""
+        delay = 1
+        while True:
+            started = time.monotonic()
+            self.wake.clear()
+            try:
+                if self.last is None:
+                    reply = await self.newest()
+                else:
+                    reply = await self.fetch(self.last, WAIT if self.status == "live" else 0)
+                quiet = reply["end"] == self.last and reply["revision"] == self.revision
+                await self.take(reply)
+                await self.send_picture()
+                delay = 1
+                # A host that answers at once without news must not keep this computer busy.
+                await asyncio.sleep(1 if quiet and time.monotonic() - started < 1 else .02)
+                continue
+            except Refused as refused:
+                self.refused(refused)
+                if self.status == "removed":
+                    await self.guest.announce()
+                    return
+            except Offline:
+                pass
+            except Exception as error:  # Never print the reply: only the kind of error.
+                log.warning("Shared channel stopped for a moment: %s", type(error).__name__)
+            if self.status == "live":
+                self.status = "offline"
+                await self.guest.announce()
+            try:
+                # A random part, so many guests do not return in the same instant.
+                await asyncio.wait_for(self.wake.wait(), delay * (.75 + random.random() / 2))
+            except asyncio.TimeoutError:
+                pass
+            delay = min(delay * 2, RETRY_MAX)
+
+    def start(self):
+        if self.task is None or self.task.done():
+            self.task = asyncio.create_task(self.follow())
+
+    async def stop(self):
+        task, self.task = self.task, None
+        if task:
+            task.cancel()
+            await asyncio.gather(task, return_exceptions=True)
+
+    async def close(self):
+        await self.stop()
+        await self.link.client.aclose()
+
+
+class Guest:
+    """All memberships of this WingsDesk. `send` gives one event to every open page."""
+
+    UNREACHABLE = "The person who shares this channel cannot be reached right now. Try again in a moment."
+
+    REMOVED = "You are no longer in this channel."
+    USERNAME = "Use 1 to 32 letters, numbers, _ or -. Start with a letter or a number."
+
+    def __init__(self, data_dir, send, *, transport=None, vault=CredentialStore, picture=lambda: None):
+        self.data = Path(data_dir).resolve()
+        self.index = self.data / "shared_channels.json"
+        self.send, self.transport, self.vault = send, transport, vault
+        self.picture = picture        # Returns this person's own picture, or None
+        self.all = {}
+        self.unread = []              # Saved memberships whose credential could not be read this time
+        self.change = asyncio.Lock()  # Join, leave, opening and closing happen one at a time.
+        self.writing = asyncio.Lock()
+        self.opened = self.closed = False
+
+    def credentials(self, key):
+        return self.vault(str(self.data / key))
+
+    # --- saved memberships: the list holds no secret; each credential has its own private file ---
+    def read_index(self):
+        try:
+            if self.index.stat().st_size > 1024 * 1024:
+                return []
+            rows = json.loads(self.index.read_text("utf-8"))["channels"]
+        except (OSError, ValueError, KeyError, TypeError, RecursionError):
+            return []
+        good, seen = [], set()
+        for row in rows if isinstance(rows, list) else []:
+            if (isinstance(row, dict) and isinstance(row.get("key"), str) and KEY.fullmatch(row["key"])
+                    and row["key"] not in seen and _id(row.get("member_id"))
+                    and all(_line(row.get(k)) for k in ("name", "channel", "owner"))):
+                seen.add(row["key"])
+                good.append(dict({k: row[k] for k in ("key", "member_id", "name", "channel", "owner")},
+                                 channel_id=_id(row.get("channel_id"))))
+        return good[:CHANNELS]
+
+    def write_index(self, rows):
+        self.data.mkdir(parents=True, exist_ok=True)
+        fd, name = tempfile.mkstemp(dir=self.data)  # Readable by this user only.
+        try:
+            with os.fdopen(fd, "w", encoding="utf-8") as stream:
+                json.dump({"version": 1, "channels": rows}, stream)
+                stream.flush()
+                os.fsync(stream.fileno())
+            os.replace(name, self.index)
+        finally:
+            Path(name).unlink(missing_ok=True)
+
+    async def save_index(self):
+        async with self.writing:
+            rows = [m.row() for m in self.all.values() if m.saved] + self.unread
+            try:
+                await asyncio.to_thread(self.write_index, rows)
+            except OSError:
+                log.warning("The list of shared channels could not be saved")
+
+    async def open(self):
+        """Returns to saved memberships. Does nothing, and loads no network code, when there are none."""
+        if self.opened:
+            return
+        async with self.change:
+            if self.opened or self.closed:
+                return
+            for row in await asyncio.to_thread(self.read_index):
+                try:
+                    saved = await asyncio.to_thread(self.credentials(row["key"]).read)
+                except OSError:
+                    self.unread.append(row)
+                    continue
+                if not saved or not _saved_url(saved["url"]) or not _TOKEN.fullmatch(saved["token"]):
+                    continue  # No usable credential: nobody is contacted.
+                link = await asyncio.to_thread(Link, saved["url"], saved["token"], self.transport)
+                self.all[row["key"]] = Membership(self, row["key"], link, row)
+            self.opened = True
+            for member in self.all.values():
+                member.start()
+
+    async def close(self):
+        async with self.change:
+            self.closed = True
+            members, self.all = list(self.all.values()), {}
+            await asyncio.gather(*(m.close() for m in members), return_exceptions=True)
+
+    # --- what the page asks for ---
+    def channels(self):
+        return [m.public() for m in self.all.values()]
+
+    async def announce(self):
+        await self.send({"type": "shared_channels", "channels": self.channels()})
+
+    def nudge(self):
+        """A page was opened or reloaded: try the silent hosts again now."""
+        for member in self.all.values():
+            if member.status == "offline":
+                member.wake.set()
+
+    def get(self, key):
+        member = self.all.get(key)
+        if member is None:
+            raise SharedError(404, "This shared channel is no longer on this computer.")
+        return member
+
+    @staticmethod
+    def explain_invite(refused):
+        if refused.status == 409:
+            return SharedError(409, "That username is already used or reserved in this channel. Try another one.",
+                               reason="name")
+        if refused.status == 422:
+            return SharedError(422, Guest.USERNAME, reason="name")
+        if refused.status == 429:
+            return SharedError(429, "Too many tries. Wait a minute, then try again.")
+        return SharedError(410, "This invite has expired, was cancelled or was already used. Ask for a new one.")
+
+    async def ask_host(self, link, secret):
+        raw = await link.call("POST", "/preview", {"invite": secret})
+        return {"channel": _need(_line(raw.get("channel"))), "owner": _need(_line(raw.get("owner"))),
+                "channel_id": _id(raw.get("channel_id")), "member_count": _number(raw.get("member_count"))}
+
+    async def with_invite(self, invite, work):
+        """Asks a host that this person has not joined."""
+        url, secret = parse_invite(invite)
+        link = await asyncio.to_thread(Link, url, "", self.transport)
+        try:
+            return await work(link, secret)
+        except Refused as refused:
+            raise self.explain_invite(refused) from None
+        except Offline:
+            raise SharedError(502, self.UNREACHABLE) from None
+        finally:
+            await link.client.aclose()
+
+    async def preview(self, invite):
+        found = await self.with_invite(invite, self.ask_host)
+        return {k: found[k] for k in ("channel", "owner", "member_count") if found[k] is not None}
+
+    async def name(self, invite, name):
+        """Whether a username is free in the channel of this invite."""
+        async def ask(link, secret):
+            raw = await link.call("POST", "/name", {"invite": secret, "name": name})
+            if raw.get("available") is True:
+                return {"available": True}
+            if raw.get("available") is not False:
+                raise Offline
+            reason, suggestion = raw.get("reason"), raw.get("suggestion")
+            answer = {"available": False, "reason": reason if reason in ("reserved", "invalid") else "taken"}
+            if isinstance(suggestion, str) and _USERNAME.fullmatch(suggestion):
+                answer["suggestion"] = suggestion
+            return answer
+        parse_invite(invite)
+        if not isinstance(name, str) or not _USERNAME.fullmatch(name):
+            return {"available": False, "reason": "invalid"}
+        return await self.with_invite(invite, ask)
+
+    async def join(self, invite, name):
+        url, secret = parse_invite(invite)
+        if not isinstance(name, str) or not _USERNAME.fullmatch(name):
+            raise SharedError(422, self.USERNAME, reason="name")
+        async with self.change:
+            if self.closed:
+                raise SharedError(503, "WingsDesk is closing.")
+            if len(self.all) + len(self.unread) >= CHANNELS:
+                raise SharedError(409, "You are in the most shared channels possible. Leave one first.")
+            link, member = await asyncio.to_thread(Link, url, "", self.transport), None
+            try:
+                found = await self.ask_host(link, secret)
+                # Before the invite is used up: a second membership would show everything twice.
+                if found["channel_id"] and any(m.link.url == url and m.channel_id == found["channel_id"]
+                                               and m.status != "removed" for m in self.all.values()):
+                    raise SharedError(409, "You are already in this channel.", reason="member")
+                raw = await link.call("POST", "/join", {"invite": secret, "name": name})
+                token = raw.get("token")
+                if not isinstance(token, str) or not _TOKEN.fullmatch(token):
+                    raise Offline
+                link._token = token
+                try:
+                    row = {"member_id": _need(_id(raw.get("member_id"))), "name": name,
+                           "channel": _need(_line(raw.get("channel"))), "owner": _need(_line(raw.get("owner"))),
+                           "channel_id": _id(raw.get("channel_id")) or found["channel_id"]}
+                except Offline:
+                    try:  # Do not stay behind as a member nobody can use.
+                        await link.call("POST", "/leave", {})
+                    except (Refused, Offline):
+                        pass
+                    raise
+                key = PREFIX + secrets.token_hex(8)
+                try:
+                    await asyncio.to_thread(self.credentials(key).save, url, token)
+                    saved = True
+                except OSError:
+                    saved = False  # No private storage here: the membership lasts until WingsDesk closes.
+                member = self.all[key] = Membership(self, key, link, row, saved)
+            except Refused as refused:
+                raise self.explain_invite(refused) from None
+            except Offline:
+                raise SharedError(502, self.UNREACHABLE) from None
+            finally:
+                if member is None:
+                    await link.client.aclose()
+            await self.save_index()
+            member.start()
+        await self.announce()
+        return {"channel": member.public()}
+
+    def current(self, key):
+        member = self.get(key)
+        if member.status == "removed":
+            raise SharedError(403, self.REMOVED)
+        return member
+
+    async def post(self, key, text, client_id, files=None, reply_to=None):
+        member, text, files = self.current(key), "" if text is None else text, files or []
+        if (not isinstance(text, str) or len(text) > 16384 or not _id(client_id) or not isinstance(files, list)
+                or len(files) > FILES or not all(isinstance(f, str) and _FILE.fullmatch(f) for f in files)
+                or not (text.strip() or files) or reply_to is not None and not _number(reply_to)):
+            raise SharedError(422, "This message cannot be sent. Shorten it or send it in parts.")
+        body = {"text": text, "client_id": client_id}
+        if files:
+            body["file_ids"] = files
+        if reply_to:
+            body["reply_to"] = reply_to
+        try:
+            raw = await member.link.call("POST", "/messages", body)
+            # Only returned to the sender. The long poll delivers it in order with everyone else's.
+            return {"message": _need(_message(raw.get("message"), member.channel))}
+        except Refused as refused:
+            if refused.status in (401, 403, 410):
+                await member.stop()
+                member.refused(refused)
+                await self.announce()
+                raise SharedError(403, self.REMOVED) from None
+            if refused.status == 404 and (files or reply_to):
+                raise SharedError(404, "The attached file or the message you reply to is no longer available.") from None
+            if refused.status == 409:
+                raise SharedError(409, "This message was already sent and then removed.") from None
+            if refused.status == 429:
+                raise SharedError(429, "Too many messages at once. Try again in a moment.") from None
+            raise SharedError(422, "The channel did not accept this message.") from None
+        except Offline:
+            raise SharedError(502, self.UNREACHABLE) from None
+
+    async def upload(self, key, content_type, length, chunks):
+        """Passes the page's form on to the host unopened, so no part of the file is kept here."""
+        member = self.current(key)
+        if not _FORM.fullmatch(content_type or "") or not re.fullmatch(r"[0-9]{1,15}", length or ""):
+            raise SharedError(400, "Invalid request")
+        if int(length) > FILE_BYTES:
+            raise SharedError(413, "This file is too big for this channel.")
+        try:
+            async with member.transfers:
+                # The connection refuses to send more, or fewer, bytes than the length says.
+                raw = await member.link.call("POST", "/upload", total=FILE_TIME, content=chunks,
+                                             headers={"Content-Type": content_type, "Content-Length": length})
+            return {"file": _need(_file(raw.get("file")))}
+        except Refused as refused:
+            status, text = {
+                403: (403, self.REMOVED), 413: (413, "This file is too big for this channel."),
+                429: (429, "Too many files at once. Try again in a moment."),
+                507: (507, "There is no space left for files in this channel."),
+            }.get(refused.status, (422, "The channel did not accept this file."))
+            raise SharedError(status, text) from None
+        except Offline:
+            raise SharedError(502, self.UNREACHABLE) from None
+
+    async def download(self, key, file_id):
+        import httpx
+        member = self.current(key)
+        if not _FILE.fullmatch(file_id):
+            raise SharedError(404, "This file is not available.")
+        name = next((f["name"] for m in member.messages.values() for f in m.get("attachments", ())
+                     if f["file_id"] == file_id), "file")
+        link, found = member.link, None
+        await member.transfers.acquire()
+        try:
+            request = link.client.build_request("GET", "/files/" + file_id, headers=link.headers())
+            async with asyncio.timeout(TIMEOUT + 1):
+                found = Download(await link.client.send(request, stream=True), name, member.transfers)
+            link.check(found.response.status_code)
+            if (found.size or 0) > FILE_BYTES:
+                raise Offline
+            return found
+        except BaseException as error:
+            if found:
+                await found.close()
+            else:
+                member.transfers.release()
+            if isinstance(error, Refused):
+                raise SharedError(404, "This file is not available.") from None
+            if isinstance(error, (httpx.HTTPError, TimeoutError, RuntimeError, Offline)):
+                raise SharedError(502, self.UNREACHABLE) from None
+            raise
+
+    async def member_picture(self, key, member_id):
+        member = self.current(key)
+        if not re.fullmatch(r"[A-Za-z0-9_-]{1,128}", member_id):
+            raise SharedError(404, "No picture")
+        try:
+            picture = await member.link.read("GET", "/avatars/" + member_id, most=PICTURE_BYTES)
+        except (Refused, Offline):
+            picture = b""
+        if not is_picture(picture):
+            raise SharedError(404, "No picture")
+        return picture
+
+    async def history(self, key, before, limit):
+        return await self.get(key).history(before, limit)
+
+    async def leave(self, key, forget=False):
+        """Tells the host first. `forget` is the person's second confirmation, for a host that does not answer."""
+        async with self.change:
+            member = self.get(key)
+            await member.stop()
+            try:
+                await member.link.call("POST", "/leave", {})
+            except Refused as refused:
+                if refused.status not in (401, 403, 410):
+                    member.start()
+                    raise SharedError(502, "You are still in this channel. Try again in a moment.") from None
+            except Offline:
+                if not forget and member.status != "removed":
+                    member.start()
+                    raise SharedError(502, self.UNREACHABLE, unreachable=True) from None
+            del self.all[key]
+            await member.link.client.aclose()
+            await self.save_index()
+            try:
+                await asyncio.to_thread(self.credentials(key).clear)
+            except OSError:
+                log.warning("A saved channel membership could not be removed")
+        await self.announce()
+        return {"ok": True}

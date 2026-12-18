@@ -6,7 +6,7 @@ from unittest.mock import patch
 
 from fastapi import FastAPI, Request, Response
 
-from wingsdesk.server import app
+from wingsdesk.server import app, security, state
 from wingsdesk.team.agents import TeamAgents
 
 
@@ -53,9 +53,9 @@ class InteractionMatrix(unittest.TestCase):
                   if path.startswith("/api/") for method in methods]
         self.assertGreater(len(routes), 30)
         isolated = FastAPI()
-        with patch.object(app, "app", isolated), patch.object(app, "session_token", "test"), \
-                patch.object(app, "desktop_key", ""):
-            app._install_security_middleware("test", {})
+        with patch.object(app, "app", isolated), patch.object(state, "session_token", "test"), \
+                patch.object(state, "desktop_key", ""):
+            security._install_security_middleware("test", {})
             gate = isolated.user_middleware[0].cls(isolated)
 
             async def inert(request):

@@ -6,7 +6,7 @@ whitespace-only input, very long words) are:
   1. typed into the composer and sent (sendMessage(), and the real Enter key for a sample),
   2. posted as agent messages through /api/send so the render path is fuzzed too,
   3. typed into the other text inputs (channel create/rename, settings search/name/subtitle, Agents search,
-     Team invite/name) followed by Enter and Escape.
+     names) followed by Enter and Escape.
 Invariants, checked per batch (a failing batch is replayed case by case to name the culprit):
   no uncaught JS error or unhandled rejection, window.__xss never set, no injected script/iframe/on* handler/
   javascript: URL inside rendered message content, composer present, WebSocket open, and no horizontal overflow
@@ -142,7 +142,7 @@ PAGE_HELPERS = r"""
   };
   window.__check = () => {
     const bad = [];
-    const roots = document.querySelectorAll('.msg-text, .summary-text, .reply-preview, .reply-quote, #team-panel, #jobs-panel, #pins-panel, #activity-bar, .agent-status-pill');
+    const roots = document.querySelectorAll('.msg-text, .summary-text, .reply-preview, .reply-quote, #jobs-panel, #pins-panel, #activity-bar, .agent-status-pill');
     const BAD_TAGS = new Set(['SCRIPT', 'IFRAME', 'OBJECT', 'EMBED', 'BASE', 'META', 'LINK', 'STYLE', 'FORM', 'FRAME']);
     for (const r of roots) {
       for (const el of r.querySelectorAll('*')) {
@@ -158,7 +158,7 @@ PAGE_HELPERS = r"""
           if (n.startsWith('on')) {
             // The app's own path links: onclick="openPath('...')" with a quoted, escaped literal.
             if (el.matches('a.file-link') && n === 'onclick' && /^openPath\('(?:[^'\\]|\\.)*'\); return false;$/.test(a.value)) continue;
-            if (r.matches('#team-panel, #jobs-panel, #pins-panel, #activity-bar, .agent-status-pill') && !/__xss/.test(a.value)) continue;
+            if (r.matches('#jobs-panel, #pins-panel, #activity-bar, .agent-status-pill') && !/__xss/.test(a.value)) continue;
             bad.push('handler ' + n + '=' + JSON.stringify(a.value.slice(0, 80)) + ' on ' + el.outerHTML.slice(0, 160));
           } else if ((n === 'href' || n === 'src' || n === 'action' || n === 'formaction' || n === 'data' || n === 'xlink:href')
                      && (v.startsWith('javascript:') || v.startsWith('data:text/html') || v.startsWith('vbscript:'))) {
@@ -352,11 +352,7 @@ def other_inputs(fz, cases):
         ("settings-subtitle", "(SettingsDialog.open('general'), !!document.querySelector('#setting-subtitle'))", "#setting-subtitle"),
         ("settings-name", "(SettingsDialog.open('general'), !!document.querySelector('#setting-username'))", "#setting-username"),
         ("agents-search", "(document.querySelector('#overview-toggle').click(), !!document.querySelector('#ov-search'))", "#ov-search"),
-        ("team-invite", "(Team.toggle(true), !!document.querySelector('#team-invite'))", "#team-invite"),
-        ("team-name", "(Team.toggle(true), !!document.querySelector('#team-name'))", "#team-name"),
     ]
-    # The invite preview makes the server dial the decoded host: block it so fuzz never leaves the machine.
-    room.call("Network.setBlockedURLs", urls=["*join/preview*", "*/join", "*/host"])
     room.js(INSTRUMENT)
     room.js("__feed(['/clear'])")
     room.js("ws.send(JSON.stringify({type: 'channel_create', name: 'fuzz'}))")
@@ -368,10 +364,6 @@ def other_inputs(fz, cases):
         for c in subset:
             c = c[:3000]
             esc(room, 2)
-            if name.startswith("team"):
-                pass
-            elif room.js("!!document.querySelector('#team-panel:not(.hidden)')"):
-                room.js("Team.toggle(false)")
             if not room.js(opener):
                 continue
             tried += 1
@@ -391,8 +383,6 @@ def other_inputs(fz, cases):
         if not tried:
             print(f"  note: could not open {name}", flush=True)
         esc(room, 3)
-    room.js("Team.toggle(false)")
-    room.call("Network.setBlockedURLs", urls=[])
 
 
 def main():

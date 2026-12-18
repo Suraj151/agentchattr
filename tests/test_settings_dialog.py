@@ -10,7 +10,7 @@ STATIC = ROOT / "static"
 # chat.js, channels.js and desktop.js save and sync them by id.
 STRIP_IDS = ["setting-username", "setting-subtitle", "setting-font", "setting-hops",
              "setting-history", "setting-contrast", "setting-channel-sidebar",
-             "setting-rules-refresh", "sound-settings", "import-history-btn", "import-file",
+             "setting-rules-refresh", "setting-default-recipients", "sound-settings", "import-history-btn", "import-file",
              "settings-toggle", "settings-bar"]
 APPEARANCE_IDS = ["appearance-theme", "appearance-accent", "appearance-density",
                   "appearance-size", "appearance-motion", "appearance-reset"]

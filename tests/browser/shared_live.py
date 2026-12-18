@@ -1,0 +1,254 @@
+"""A shared channel between two real, throwaway installations, each with its own page: nothing is faked.
+
+Maya hosts #launch and invites; Ben joins. Then: messages, a reply, a file and a picture both ways, Maya's agent
+answering, deletion, removal, joining again, a restart of Maya's server and leaving. Ben's folders are searched for
+what was said, and the browser's own error log of both pages must stay clean.
+Run: ../../.tools/desktop-qt/bin/python shared_live.py [--shots FOLDER]
+"""
+import asyncio
+import base64
+import json
+import os
+import subprocess
+import sys
+import time
+from pathlib import Path
+from urllib.request import Request, urlopen
+
+from mcp import ClientSession
+from mcp.client.streamable_http import streamablehttp_client
+
+from live_harness import ROOT, LiveRoom
+
+ROWS = "[...document.querySelectorAll('#messages > .message')].filter(e => e.dataset.channel === activeChannel)"
+SHOTS = Path(sys.argv[sys.argv.index("--shots") + 1]) if "--shots" in sys.argv else None
+MARKER = "marker-7f3a-launch-plan"
+
+
+def check(name, ok, detail=""):
+    assert ok, f"{name}: {detail}"
+    print("ok:", name, flush=True)
+
+
+async def agent_says(url, token, message):
+    async with streamablehttp_client(url, headers={"Authorization": "Bearer " + token}) as (read, write, _):
+        async with ClientSession(read, write) as session:
+            await session.initialize()
+            await session.call_tool("chat_send", message)
+
+
+def ready(page):
+    page.open_page()
+    page.wait("typeof historyLoading !== 'undefined' && !historyLoading", "history")
+    page.js("localStorage.setItem('help_seen', '1'); document.querySelectorAll('dialog[open]').forEach(d => d.close())")
+
+
+def send(page, text):
+    page.js(f"(() => {{ const i = document.querySelector('#input'); i.value = {json.dumps(text)}; i.dispatchEvent(new Event('input')); void sendMessage(); }})()")
+
+
+def put(page, selector, text):
+    page.js(f"(() => {{ const i = document.querySelector({json.dumps(selector)}); i.value = {json.dumps(text)}; i.dispatchEvent(new Event('input', {{bubbles: true}})); }})()")
+
+
+def sees(page, text, extra="true"):
+    # Maya's own messages may start with the tag her "To:" button adds.
+    page.wait(f"{ROWS}.filter(e => e.dataset.rawText?.endsWith({json.dumps(text)}) && {extra}).length === 1", f"sees {text}", 400)
+
+
+def shots(name):
+    """Both pages, dark and light, wide and narrow; nothing may be wider than the window."""
+    for who, page in (("host", maya), ("guest", ben)):
+        for width, height in ((1280, 800), (360, 740)):
+            page.resize(width, height)
+            for theme in ("default", "light"):
+                page.js(f"document.documentElement.dataset.theme = '{theme}'; document.documentElement.style.colorScheme = '{'light' if theme == 'light' else 'dark'}'; scrollToBottom()")
+                time.sleep(.5)
+                wide = page.js("""[document.documentElement.scrollWidth - innerWidth, ...[...document.querySelectorAll('#channel-head > *, #input-row > *, dialog[open], #messages .message')]
+                    .filter(e => e.checkVisibility()).map(e => Math.round(e.getBoundingClientRect().right - innerWidth))]""")
+                assert page.js("!document.querySelector('dialog[open], #help-panel:not(.hidden)')"), f"something covers the {who} page"
+                assert max(wide) <= 0, f"{name} {who} {theme} {width} too wide: {wide}"
+                if SHOTS:
+                    SHOTS.mkdir(parents=True, exist_ok=True)
+                    (SHOTS / f"live-{name}-{who}-{theme}-{width}.png").write_bytes(
+                        base64.b64decode(page.call("Page.captureScreenshot", format="png")["data"]))
+        page.resize(1280, 800)
+    print("ok: both pages fit at 1280 and 360, dark and light:", name)
+
+
+def errors(page):
+    """What the browser's console shows in red."""
+    page.js("1")
+    found = []
+    for event in page.events:
+        p = event.get("params", {})
+        if event.get("method") == "Runtime.exceptionThrown":
+            found.append("exception: " + json.dumps(p["exceptionDetails"])[:400])
+        elif event.get("method") == "Runtime.consoleAPICalled" and p["type"] == "error":
+            found.append("console: " + json.dumps(p["args"])[:400])
+        elif event.get("method") == "Log.entryAdded" and p["entry"]["level"] == "error":
+            found.append(f"log: {p['entry']['text']} {p['entry'].get('url', '')}")
+    page.events.clear()
+    return found
+
+
+def invite():
+    maya.js("window.__copied = ''; copyChatContent = async t => { __copied = t; }; if (!document.querySelector('#invite-dialog')) document.querySelector('#invite-btn').click()")
+    maya.wait("!!document.querySelector('#invite-dialog')", "invite dialog")
+    if maya.js("username") == "user":
+        put(maya, "#invite-dialog input", "maya")
+    maya.js("document.querySelector('#invite-dialog .primary').click()")
+    maya.wait("!!window.__copied", "invite copied", 400)
+    maya.js("document.querySelector('#invite-dialog').close()")
+    return maya.js("__copied")
+
+
+def join(link, name, taken):
+    ben.js("document.querySelector('#channel-add-btn').click(); document.querySelectorAll('#channel-add-menu button')[1].click()")
+    put(ben, "#join-dialog input", link)
+    ben.wait("/Hosted by maya/.test(document.querySelector('#join-dialog').innerText)", "preview")
+    put(ben, "#join-dialog .shared-card ~ label input", taken)
+    ben.wait(f"/{taken} is already used in this channel/.test(document.querySelector('#join-dialog').innerText)", "name taken")
+    put(ben, "#join-dialog .shared-card ~ label input", name)
+    ben.js("document.querySelector('#join-dialog .primary').click()")
+    ben.wait("Shared.is(activeChannel) && !document.querySelector('#join-dialog') && /You joined/.test(document.querySelector('#messages').innerText)", "joined", 400)
+    print(f"ok: {taken} refused, joined as {name}")
+    return ben.js("activeChannel")
+
+
+def restart(room):
+    """Stop this test's own server and start it again with the same ports and folders."""
+    args = room.server.args
+    room.server.terminate()
+    room.server.wait(timeout=15)
+    ben.wait("/can’t be reached right now/.test(document.querySelector('#shared-note').innerText)", "host away is said", 1200)
+    send(ben, "Written while away")
+    ben.wait("/^Not sent/.test(document.querySelector('#attachment-status').textContent) && document.querySelector('#input').value === 'Written while away'", "kept in the box", 600)
+    print("ok: host away is said and the text is kept")
+    env = dict(os.environ, AGENTCHATTR_SKIP_TOOL_CHECK="1", HOME=str(room.home))
+    room.server = subprocess.Popen(args, cwd=ROOT, env=env, stdout=subprocess.DEVNULL, stderr=open(room.tmp / "server2.err", "w"))
+    key_file = next((room.home / ".local/state/agentchattr").glob("desktop-*.key"))
+    for _ in range(150):
+        try:
+            key = key_file.read_text().strip()
+            urlopen(Request(room.base + "/", headers={"x-agentchattr-desktop": key}), timeout=1).read()
+            break
+        except OSError:
+            time.sleep(.2)
+    else:
+        raise TimeoutError("the host did not start again")
+    room.call("Network.setExtraHTTPHeaders", headers={"x-agentchattr-desktop": key})
+    ready(room)
+
+
+FILE = """(async () => { const c = document.createElement('canvas'); c.width = c.height = 40; c.getContext('2d').fillRect(0, 0, 40, 20);
+  await uploadFiles([new File([await new Promise(r => c.toBlob(r))], '%s.png', {type: 'image/png'})]); })()"""
+FACE = """(async () => { const c = document.createElement('canvas'); c.width = c.height = 200; const x = c.getContext('2d'); x.fillStyle = '%s'; x.fillRect(0, 0, 200, 200);
+  await People.choose(new File([await new Promise(r => c.toBlob(r))], 'me.png', {type: 'image/png'})); })()"""
+
+with LiveRoom() as maya, LiveRoom() as ben:
+    agent, token = maya.register("claude")
+    ben.register("codex")
+    for page in (maya, ben):
+        page.call("Runtime.enable")
+        page.call("Log.enable")
+        # The first-run guide would open over the page.
+        page.call("Page.addScriptToEvaluateOnNewDocument", source="localStorage.setItem('help_seen', '1')")
+        ready(page)
+    maya.js(FACE % "teal")
+    check("looking at sharing switches nothing on", not list((maya.tmp / "data").glob("channel-sharing*")))
+
+    # --- invite and join ---
+    maya.js("document.querySelector('#members-btn').click(); document.querySelector('#members-dialog .primary').click()")
+    put(maya, "#new-shared-dialog input", "launch")
+    maya.js("document.querySelector('#new-shared-dialog .primary').click()")
+    maya.wait("!!document.querySelector('#invite-dialog')", "invite dialog")
+    send(maya, "Before sharing")
+    sees(maya, "Before sharing")
+    key = join(invite(), "ben", "Maya")
+    listed = ben.js("[document.querySelector('#members-btn').click(), document.querySelector('#members-dialog').innerText][1]")
+    check("the guest sees two people and no agents, neither side's", "maya" in listed and "ben" in listed and not any(w in listed for w in ("Agents", "Codex", "Claude")), listed)
+    ben.js("document.querySelector('#members-dialog').close()")
+
+    # --- messages, reply, files, pictures ---
+    send(maya, MARKER)
+    sees(maya, MARKER)
+    sees(ben, MARKER, "e.querySelector('.msg-sender').textContent === 'maya' && !!e.querySelector('.away-badge')")
+    check("older messages stay private", "Before sharing" not in ben.js("document.querySelector('#messages').textContent"))
+    ben.wait("!!document.querySelector('#messages .person-avatar img')", "the host's picture", 400)
+    ben.js(f"{ROWS}.find(e => e.dataset.rawText?.endsWith({json.dumps(MARKER)})).querySelector('.reply-btn').click()")
+    send(ben, "Looks good")
+    sees(ben, "Looks good", "e.classList.contains('self')")
+    sees(maya, "Looks good", f"e.querySelector('.reply-quote').textContent.includes('{MARKER}') && e.querySelector('.msg-sender').textContent === 'ben' && !e.querySelector('.ask-line')")
+    check("the guest is counted and the start is marked", maya.js(
+        "document.querySelector('#members-count').textContent === '3' && !!document.querySelector('.shared-from')"), maya.js("document.querySelector('#members-count').textContent"))
+    for giver, taker, name in ((ben, maya, "from-ben"), (maya, ben, "from-maya")):
+        giver.js(FILE % name)
+        giver.wait("pendingAttachments.length === 1", "uploaded " + giver.js("document.querySelector('#attachment-status').textContent"))
+        send(giver, name)
+        for page in (giver, taker):
+            sees(page, name, "e.querySelector('.msg-attachments img')?.naturalWidth === 40")
+        print("ok: file", name)
+    ben.js(FACE % "orange")
+    maya.wait("[...document.querySelectorAll('#messages .person-avatar img')].length > 0", "the guest's picture", 600)
+    asyncio.run(agent_says(maya.mcp_url, token, {"sender": agent, "message": "Agent here", "channel": "launch", "choices": []}))
+    sees(ben, "Agent here", "e.querySelector('.msg-owner')?.textContent === 'maya’s' && !!e.querySelector('.avatar svg')")
+    maya.post("/api/send", {"text": "Agent here over REST", "channel": "launch"}, token)
+    sees(ben, "Agent here over REST", "e.querySelector('.msg-owner')?.textContent === 'maya’s' && !!e.querySelector('.avatar svg')")
+    print("ok: the host's agent reaches the guest over MCP and over /api/send")
+    check("the guest's message woke no agent", not (maya.tmp / "data" / f"{agent}_queue.jsonl").exists()
+          or "Looks good" not in (maya.tmp / "data" / f"{agent}_queue.jsonl").read_text())
+
+    shots("chat")
+
+    # --- the host looks at another channel ---
+    maya.js("switchChannel('general')")
+    send(ben, "While Maya is in general")
+    maya.wait("document.querySelector('.channel-tab[data-channel=\"launch\"] .channel-unread-dot')?.textContent === '1'", "unread at the host", 400)
+    check("the host's other channel stays clean", "While Maya" not in maya.js(f"{ROWS}.map(e => e.textContent).join()"))
+    maya.js("switchChannel('launch')")
+    sees(maya, "While Maya is in general")
+
+    # --- reload, unread, deletion, removal ---
+    ready(ben)
+    sees(ben, MARKER)
+    ben.js("switchChannel('general')")
+    send(maya, "Are you there?")
+    ben.wait(f"document.querySelector('.channel-tab[data-channel=\"{key}\"] .channel-unread-dot')?.textContent === '1'", "unread", 400)
+    ben.js(f"switchChannel('{key}')")
+    sees(ben, "Are you there?")
+    maya.js(f"ws.send(JSON.stringify({{type: 'delete', ids: [Number({ROWS}.find(e => e.dataset.rawText?.endsWith('Are you there?')).dataset.id)]}}))")
+    ben.wait(f"!{ROWS}.some(e => e.dataset.rawText?.endsWith('Are you there?'))", "deleted for the guest too", 400)
+    saved = ben.js("(async () => JSON.stringify([{...localStorage}, await indexedDB.databases(), await caches.keys()]))()")
+    check("nothing kept in the guest's page storage", MARKER not in saved and "maya" not in saved, saved)
+    found = [str(p) for p in ben.tmp.rglob("*") if p.is_file() and any(w in p.read_bytes() for w in (MARKER.encode(), b"Looks good", b"from-maya"))]
+    check("nothing kept in the guest's folders", not found, found)
+    maya.js("document.querySelector('#members-btn').click(); [...document.querySelectorAll('#members-dialog button')].find(b => b.textContent === 'Remove').click(); document.querySelector('#members-dialog .danger').click()")
+    ben.wait("/no longer have access/.test(document.querySelector('#shared-note').innerText) && document.querySelector('#input').disabled", "removed", 600)
+    ben.js("document.querySelector('#shared-forget').click()")
+    ben.wait("activeChannel === 'general'", "gone")
+    sent = errors(maya) + errors(ben)
+    check("no errors in either console", not sent, "\n".join(sent))
+
+    # --- joining again, restart of the host, leaving ---
+    key = join(invite(), "ben2", "maya")
+    sees(ben, MARKER)
+    restart(maya)
+    maya.js("switchChannel('launch')")
+    ben.wait("!/can’t be reached/.test(document.querySelector('#shared-note').innerText)", "host is back", 1200)
+    ben.js("void sendMessage()")
+    sees(ben, "Written while away")
+    sees(maya, "Written while away")
+    send(maya, "Back again")
+    sees(ben, "Back again")
+    sees(ben, "from-maya", "e.querySelector('.msg-attachments img')?.naturalWidth === 40")
+    check("after the restart everything goes both ways, once", True)
+    shots("restarted")
+    ben.js("document.querySelector('#members-btn').click(); [...document.querySelectorAll('#members-dialog button')].find(b => b.textContent === 'Leave channel').click(); document.querySelector('#members-dialog .danger').click()")
+    ben.wait(f"activeChannel === 'general' && !document.querySelector('.channel-tab[data-channel=\"{key}\"]')", "left", 400)
+    maya.js("document.querySelector('#members-btn').click()")
+    maya.wait("!/ben2/.test(document.querySelector('#members-dialog').innerText)", "gone from the host's members", 600)
+    print("ok: left, and gone from the host's list")
+    broken = [e for e in errors(maya) + errors(ben) if e.startswith("exception")]
+    check("no script errors around the restart", not broken, "\n".join(broken))
+print("shared_live: all passed")

@@ -67,7 +67,7 @@ def _git_summary(root):
     return result
 
 
-def _snapshot(root, agent, shared, path):
+def _snapshot(root, agent, shared, path, scope):
     inside, _ = _git(root, "rev-parse", "--is-inside-work-tree", allowed=(0, 128))
     if inside.strip() != b"true":
         raise ChangesError(409, "No Git working tree")
@@ -76,11 +76,14 @@ def _snapshot(root, agent, shared, path):
     base = head or _git(root, "hash-object", "-t", "tree", "--stdin")[0]
     opts = ["--no-ext-diff", "--no-textconv", "--no-renames", "--no-color", "--relative"]
     revision = base.strip().decode("ascii")
+    if scope == "staged":
+        opts.append("--cached")
+    revisions = [] if scope == "unstaged" else [revision]
     if path is not None:
-        return _preview(root, agent, path, opts, revision)
+        return _preview(root, agent, path, opts, revisions)
     branch, _ = _git(root, "symbolic-ref", "--short", "-q", "HEAD", allowed=(0, 1))
-    raw, truncated = _git(root, "diff", *opts, "--raw", "--numstat", "-z", revision, "--", ".")
-    others, clipped = _git(root, "ls-files", "-z", "--others", "--exclude-standard", "--", ".")
+    raw, truncated = _git(root, "diff", *opts, "--raw", "--numstat", "-z", *revisions, "--", ".")
+    others, clipped = (b"", False) if scope == "staged" else _git(root, "ls-files", "-z", "--others", "--exclude-standard", "--", ".")
     conflicts, partial = _git(root, "ls-files", "-z", "--unmerged", "--", ".")
     truncated |= clipped or partial
     rows = {}
@@ -122,7 +125,7 @@ def _snapshot(root, agent, shared, path):
                 branch=branch.decode(errors="replace").rstrip() or None)
 
 
-def _preview(root, agent, path, opts, revision):
+def _preview(root, agent, path, opts, revisions):
     # Literal Git pathspecs still match entire directories. Reject directories,
     # non-canonical paths and symlinked parents before asking Git for a patch.
     file = root / path
@@ -133,11 +136,18 @@ def _preview(root, agent, path, opts, revision):
         raise ChangesError(404, "Changed file not found")
     if not file.is_symlink() and not file.exists():
         # A deleted directory also matches all descendants in Git.
-        entry, _ = _git(root, "ls-tree", "-z", revision, "--", path)
+        if revisions and "--cached" not in opts:
+            entry, _ = _git(root, "ls-tree", "-z", *revisions, "--", path)
+        else:
+            entry, _ = _git(root, "ls-files", "--stage", "-z", "--", path)
+            if not entry and revisions:
+                entry, _ = _git(root, "ls-tree", "-z", *revisions, "--", path)
         if not entry or entry.startswith(b"040000 ") or entry.partition(b"\t")[2] != path.encode() + b"\0":
             raise ChangesError(404, "Changed file not found")
-    patch, clipped = _git(root, "diff", *opts, revision, "--", path, limit=DIFF_LIMIT)
+    patch, clipped = _git(root, "diff", *opts, *revisions, "--", path, limit=DIFF_LIMIT)
     if not patch:
+        if "--cached" in opts:
+            raise ChangesError(404, "Changed file not found")
         # An empty tracked diff can also mean an ignored or unchanged file.
         other, _ = _git(root, "ls-files", "-z", "--others", "--exclude-standard", "--", path)
         if other != path.encode() + b"\0" or not (file.is_symlink() or file.is_file()):
@@ -149,7 +159,9 @@ def _preview(root, agent, path, opts, revision):
                 diff="" if binary else patch.decode("utf-8", errors="replace"))
 
 
-def collect(config, instances, agent, path=None, *, status=False):
+def collect(config, instances, agent, path=None, *, status=False, scope="all"):
+    if scope not in ("all", "staged", "unstaged"):
+        raise ChangesError(400, "Invalid change scope")
     if not _slots.acquire(blocking=False):
         raise ChangesError(503, "Changes busy, retry shortly")
     try:
@@ -163,7 +175,7 @@ def collect(config, instances, agent, path=None, *, status=False):
             raise ChangesError(409, "Working folder unavailable")
         if status:
             return _git_summary(root)
-        return _snapshot(root, agent, list(roots.values()).count(root) > 1, path)
+        return _snapshot(root, agent, list(roots.values()).count(root) > 1, path, scope)
     except (OSError, RuntimeError) as exc:
         raise ChangesError(503, "Git unavailable") from exc
     finally:

@@ -215,7 +215,7 @@ def _do_import(zip_bytes, store, jobs_store, rules_store,
             return ch
         # Try to auto-create
         if len(channel_list) < max_channels:
-            if re.match(r'^[a-z0-9][a-z0-9-]{0,29}$', ch):
+            if re.match(r'^(?!shared-)[a-z0-9][a-z0-9-]{0,29}$', ch):
                 channel_list.append(ch)
                 report["channels"]["created"].append(ch)
                 return ch

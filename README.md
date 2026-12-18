@@ -36,10 +36,11 @@ Click **Changes** to see every edited file, line by line. WingsDesk never commit
 
 ![The Changes panel showing an edited file](docs/images/changes.png)
 
-### Work with your team
-One person [starts a team room](docs/TEAM_ROOMS.md), and everyone else joins with an invite from the **Team** button. Chat together, see who's around and choose which of your agents teammates can see. Only you can start, stop or approve your own agents.
-
-![The Team panel with two people and their agents](docs/images/team.png)
+### Share a channel on this computer
+Create a channel with **+**, open **Members** and choose **Invite people**.
+Use **Workspace → New window…** to open a different project. In that window,
+choose **+ → Join with an invite**. [Try shared channels](docs/TEAM_ROOMS.md)
+with messages, replies, images and files. Each workspace keeps its own repository.
 
 ### Turn chat into jobs
 Keep bigger tasks in **Jobs**, each with its own conversation. Move them from To Do to Active to Closed.

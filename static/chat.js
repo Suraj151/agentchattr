@@ -15,8 +15,6 @@ let agentConfig = {};  // { name: { color, label } } — registered instances (u
 let baseColors = {};   // { name: { color, label } } — base agent colors (for message coloring)
 let todos = {};  // { msg_id: "todo" | "done" }
 let rules = [];  // array of rule objects from server
-let activeMentions = new Set();  // agent names with pre-@ toggled on (for the active channel)
-let _channelMentions = {};  // channel -> array of toggled agent names (per-channel memory of activeMentions)
 let replyingTo = null;  // { id, sender, text } or null
 let unreadCount = 0;    // messages received while scrolled up
 let lastMessageDate = null;  // track date for dividers (general channel)
@@ -226,6 +224,9 @@ function init() {
     Jobs.init();
     Sessions.init();
     Channels.init();
+    window.Recipients?.init();
+    window.People?.init();
+    window.Shared?.init();
     checkForUpdate();
 
     // Dismiss channel edit controls when clicking outside channel bar
@@ -468,7 +469,7 @@ function finishLiveDuringHistory() {
         const seenChannel = new Set();
         for (let el = liveAnchor.nextElementSibling; el; ) {
             const next = el.nextElementSibling;
-            if (el.classList.contains('date-divider') && !seenChannel.has(el.dataset.channel)) {
+            if (el.classList.contains('date-divider') && !window.Shared?.is(el.dataset.channel) && !seenChannel.has(el.dataset.channel)) {
                 seenChannel.add(el.dataset.channel);
                 if (el.dataset.date === lastMessageDates[el.dataset.channel]) el.remove();
             }
@@ -653,7 +654,7 @@ function handleServerEvent(event) {
         return;
     }
     if (historyLoading && !showingLiveDuringHistory
-            && ['edit', 'message_update', 'delete', 'clear', 'channel_renamed', 'agent_renamed'].includes(event.type)) {
+            && ['edit', 'message_update', 'asked', 'delete', 'clear', 'channel_renamed', 'agent_renamed'].includes(event.type)) {
         pendingLiveEvents.push(event);
         return;
     }
@@ -692,23 +693,14 @@ function handleServerEvent(event) {
         }
         appendMessage(event.data);
     } else if (event.type === 'agent_renamed') {
-        // Migrate active mentions before the agents config rebuild
-        if (activeMentions.has(event.old_name)) {
-            activeMentions.delete(event.old_name);
-            activeMentions.add(event.new_name);
-        }
-        // Migrate the per-channel remembered toggles too
-        for (const ch of Object.keys(_channelMentions)) {
-            const arr = _channelMentions[ch];
-            const idx = arr.indexOf(event.old_name);
-            if (idx !== -1) arr[idx] = event.new_name;
-        }
+        window.Recipients?.rename(event.old_name, event.new_name);
         // Update sender name, color, and avatar on all existing messages in the DOM
         const newColor = getColor(event.new_name);
         const newAvatar = getAvatarSvg(event.new_name);
         const newAgentKey = (resolveAgent(event.new_name.toLowerCase()) || event.new_name).toLowerCase();
         const newHat = agentHats[newAgentKey] || '';
         document.querySelectorAll('#messages .message').forEach(el => {
+            if (el.dataset.external) return;  // a name on another computer
             // Regular chat messages
             const senderEl = el.querySelector('.msg-sender');
             if (senderEl && senderEl.textContent === event.old_name) {
@@ -758,6 +750,7 @@ function handleServerEvent(event) {
         applyAgentConfig(event.data);
     } else if (event.type === 'base_colors') {
         baseColors = event.data || {};
+        window.Recipients?.agentsChanged();
     } else if (event.type === 'todos') {
         todos = {};
         for (const [id, status] of Object.entries(event.data)) {
@@ -815,10 +808,7 @@ function handleServerEvent(event) {
             channelUnread[event.new_name] = channelUnread[event.old_name];
             delete channelUnread[event.old_name];
         }
-        if (_channelMentions[event.old_name] !== undefined) {
-            _channelMentions[event.new_name] = _channelMentions[event.old_name];
-            delete _channelMentions[event.old_name];
-        }
+        window.Recipients?.renameChannel(event.old_name, event.new_name);
         if (pendingChannelSwitch === event.old_name) {
             pendingChannelSwitch = event.new_name;
         }
@@ -892,6 +882,8 @@ function handleServerEvent(event) {
             const _clearDbgAfter = _clearDbgList ? _clearDbgList.children.length : -1;
             console.log('CLEAR_DEBUG after clear (next frame), jobs-panel-children=' + _clearDbgAfter);
         });
+    } else if (event.type === 'error') {
+        showToast(String(event.text || 'That did not work. Try again.'), 'error');
     } else if (event.type === 'reload') {
         // Server requests full page reload (e.g. after import)
         location.reload();
@@ -927,6 +919,7 @@ function connectWebSocket() {
             reconnectTimer = null;
         }
         showConnectionLost(false);
+        window.Shared?.refresh();
     };
 
     ws.onmessage = (e) => handleServerEvent(JSON.parse(e.data));
@@ -985,6 +978,8 @@ function formatDateDivider(dateStr) {
 }
 
 function maybeInsertDateDivider(container, msg) {
+    // Better no line than a made-up day.
+    if (!msg.timestamp && window.Shared?.is(msg.channel)) return;
     const msgDate = getMessageDate(msg);
     const channel = msg.channel || 'general';
     const lastDate = lastMessageDates[channel];
@@ -1162,7 +1157,7 @@ function appendMessage(msg, options = {}) {
         if (isError) el.classList.add('error-msg');
 
         // Update last mentioned agent if message is from user (Ben)
-        if (msg.sender.toLowerCase() === username.toLowerCase()) {
+        if (msg.sender.toLowerCase() === username.toLowerCase() && !window.Shared?.who(msg)) {
             const mentions = msg.text.match(/@(\w[\w-]*)/g);
             if (mentions) {
                 const lastMention = mentions[mentions.length - 1].slice(1).toLowerCase();
@@ -1175,8 +1170,15 @@ function appendMessage(msg, options = {}) {
 
         let textHtml = styleHashtags(renderMarkdown(msg.text));
 
-        const senderColor = getColor(msg.sender);
-        const isSelf = msg.sender.toLowerCase() === username.toLowerCase();
+        // Set for a message from another computer: its author is shown as such, never as a local agent.
+        const who = window.Shared?.who(msg);
+        const inJoined = !!window.Shared?.is(msgChannel);
+        if (who) {
+            el.dataset.external = '1';
+            textHtml = Shared.safeText(textHtml);
+        }
+        const senderColor = who ? who.color : getColor(msg.sender);
+        const isSelf = who ? who.self : msg.sender.toLowerCase() === username.toLowerCase();
         el.classList.add(isSelf ? 'self' : 'other');
 
         let attachmentsHtml = '';
@@ -1202,25 +1204,27 @@ function appendMessage(msg, options = {}) {
                 const parentText = parentEl.dataset.rawText || parentEl.querySelector('.msg-text')?.textContent || '';
                 const truncated = parentText.length > 80 ? parentText.slice(0, 80) + '...' : parentText;
                 const parentColor = parentEl.querySelector('.msg-sender')?.style.color || 'var(--text-dim)';
-                replyHtml = `<div class="reply-quote" onclick="scrollToMessage(${msg.reply_to})"><span class="reply-sender" style="color: ${parentColor}">${escapeHtml(parentSender)}</span> ${escapeHtml(truncated)}</div>`;
+                replyHtml = `<div class="reply-quote" onclick="scrollToMessage('${msg.reply_to}')"><span class="reply-sender" style="color: ${parentColor}">${escapeHtml(parentSender)}</span> ${escapeHtml(truncated)}</div>`;
             }
         }
 
         const agentKey = (resolveAgent(msg.sender.toLowerCase()) || msg.sender).toLowerCase();
         const hatSvg = agentHats[agentKey] || '';
         const hatHtml = hatSvg ? `<div class="hat-overlay" data-agent="${escapeHtml(agentKey)}">${hatSvg}</div>` : '';
-        const avatarHtml = `<div class="avatar-wrap" data-agent="${escapeHtml(agentKey)}"><div class="avatar" style="background-color: ${senderColor}">${getAvatarSvg(msg.sender)}</div>${hatHtml}</div>`;
+        const avatarHtml = who ? who.avatar : `<div class="avatar-wrap" data-agent="${escapeHtml(agentKey)}"><div class="avatar" style="background-color: ${senderColor}">${getAvatarSvg(msg.sender)}</div>${hatHtml}</div>`;
 
         const statusLabel = todoStatusLabel(todoStatus);
         el.dataset.rawText = msg.text;
         const senderRole = _agentRoles[msg.sender] || '';
         const roleClass = senderRole ? 'bubble-role has-role' : 'bubble-role';
-        const rolePillHtml = !isSelf ? `<button class="${roleClass}" onclick="showBubbleRolePicker(this, '${escapeHtml(msg.sender)}')" title="${senderRole ? escapeHtml(senderRole) : 'Set role'}">${senderRole || 'choose a role'}</button>` : '';
+        const rolePillHtml = who ? (who.note ? `<span class="msg-owner">${escapeHtml(who.note)}</span>` : '') : !isSelf ? `<button class="${roleClass}" onclick="showBubbleRolePicker(this, '${escapeHtml(msg.sender)}')" title="${senderRole ? escapeHtml(senderRole) : 'Set role'}">${senderRole || 'choose a role'}</button>` : '';
         const choicesHtml = msg.type === 'decision' && Array.isArray(msg.metadata?.choices)
             ? '<div class="decision-choices"></div>' : '';
-        el.innerHTML = `<div class="todo-strip"></div>${isSelf ? '' : avatarHtml}<div class="chat-bubble" style="--bubble-color: ${senderColor}">${replyHtml}<div class="bubble-header"><span class="msg-sender" style="color: ${readableColor(senderColor)}">${escapeHtml(msg.sender)}</span>${rolePillHtml}<span class="msg-time">${msg.time || ''}</span><span class="msg-num">#${msg.id}</span></div><div class="msg-text">${textHtml}</div>${choicesHtml}${attachmentsHtml}<button class="convert-job-pill" onclick="startJobFromMessage(${msg.id}); event.stopPropagation();" title="Convert to job">convert to job</button><button class="bubble-copy" onclick="copyMessage(${msg.id}, event)" title="Copy message"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg></button></div><div class="msg-actions"><button class="reply-btn" onclick="startReply(${msg.id}, event)">reply</button><button class="todo-hint" onclick="todoCycle(${msg.id}); event.stopPropagation();">${statusLabel}</button><button class="delete-btn" onclick="deleteClick(${msg.id}, event)" title="Delete">del</button></div>`;
-        window.linkEditorRefs?.(el.querySelector('.msg-text'), msg.sender);
+        el.innerHTML = `<div class="todo-strip"></div>${isSelf ? '' : avatarHtml}<div class="chat-bubble" style="--bubble-color: ${senderColor}">${replyHtml}<div class="bubble-header"><span class="msg-sender" style="color: ${readableColor(senderColor)}">${escapeHtml(msg.sender)}</span>${rolePillHtml}<span class="msg-time">${msg.time || ''}</span>${inJoined ? '' : `<span class="msg-num">#${msg.id}</span>`}</div><div class="msg-text">${textHtml}</div>${choicesHtml}${attachmentsHtml}${inJoined ? '' : `<button class="convert-job-pill" onclick="startJobFromMessage(${msg.id}); event.stopPropagation();" title="Convert to job">convert to job</button>`}<button class="bubble-copy" onclick="copyMessage('${msg.id}', event)" title="Copy message"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg></button></div><div class="msg-actions"><button class="reply-btn" onclick="startReply('${msg.id}', event)">reply</button>${inJoined ? '' : `<button class="todo-hint" onclick="todoCycle(${msg.id}); event.stopPropagation();">${statusLabel}</button><button class="delete-btn" onclick="deleteClick(${msg.id}, event)" title="Delete">del</button>`}</div>`;
+        if (!who) window.linkEditorRefs?.(el.querySelector('.msg-text'), msg.sender);
+        loadPictures(el);
         if (choicesHtml) renderQuestion(el.querySelector('.decision-choices'), msg);
+        window.Recipients?.addLine(el, msg, !options.history);
         if (todoStatus) el.classList.add('msg-todo', `msg-todo-${todoStatus}`);
         if (msg.metadata?.session_output) el.classList.add('session-output');
 
@@ -1381,7 +1385,7 @@ function applyAgentConfig(data) {
         agentConfig[name.toLowerCase()] = cfg;
     }
     buildStatusPills();
-    buildMentionToggles();
+    window.Recipients?.agentsChanged();
     buildSoundSettings();
     // Re-color any messages already rendered (e.g. from a reconnect)
     recolorMessages();
@@ -1391,6 +1395,7 @@ function applyAgentConfig(data) {
 function recolorMessages() {
     const msgs = document.querySelectorAll('.message[data-id]');
     for (const el of msgs) {
+        if (el.dataset.external) continue;
         const sender = el.querySelector('.msg-sender');
         if (!sender) continue;
         const name = sender.textContent.trim();
@@ -1900,8 +1905,6 @@ function showPillPopover(pillEl, opts) {
         popover.style.setProperty('--agent-color', color);
         // Recolor all messages
         recolorMessages();
-        // Rebuild mention toggles with new colors
-        buildMentionToggles();
         // Update active swatch + color input highlight
         const swatchColors = [];
         popover.querySelectorAll('.color-swatch').forEach(s => {
@@ -1942,7 +1945,6 @@ function showPillPopover(pillEl, opts) {
             if (pillToUpdate) pillToUpdate.style.setProperty('--agent-color', defaultColor);
             popover.style.setProperty('--agent-color', defaultColor);
             recolorMessages();
-            buildMentionToggles();
             popover.querySelectorAll('.color-swatch').forEach(s => s.classList.remove('active'));
             if (colorInput) colorInput.value = defaultColor;
         });
@@ -2267,7 +2269,7 @@ function applySettings(data) {
     if (data.channels && Array.isArray(data.channels)) {
         channelList = data.channels;
         // If active channel was deleted, switch to general
-        if (!channelList.includes(activeChannel)) {
+        if (!channelList.includes(activeChannel) && !window.Shared?.is(activeChannel)) {
             activeChannel = 'general';
             localStorage.setItem('agentchattr-channel', 'general');
             Store.set('activeChannel', 'general');
@@ -2315,6 +2317,7 @@ function _clearChatOutsideClick(e) {
 }
 
 function clearChat() {
+    if (window.Shared?.blocked('Clearing the chat can')) return;
     const btn = document.getElementById('clear-chat-btn');
     if (!btn) return;
 
@@ -2593,6 +2596,13 @@ const SLASH_COMMANDS = [
     { cmd: '/clear', desc: 'Clear messages in current channel', broadcast: false },
 ];
 
+/** The known slash command this composer text runs, or undefined. */
+function composerCommand(text) {
+    if (!text.startsWith('/')) return undefined;
+    const word = text.split(/\s/)[0].toLowerCase();
+    return SLASH_COMMANDS.find(c => c.cmd.startsWith(word) || word.startsWith(c.cmd.split(/\s/)[0]));
+}
+
 let slashMenuIndex = 0;
 let slashMenuVisible = false;
 let mentionMenuIndex = 0;
@@ -2601,7 +2611,7 @@ let mentionMenuStart = -1;  // cursor position of the '@'
 
 function updateSlashMenu(text) {
     const menu = document.getElementById('slash-menu');
-    if (!text.startsWith('/') || text.includes(' ') && !text.startsWith('/poetry')) {
+    if (!text.startsWith('/') || text.includes(' ') && !text.startsWith('/poetry') || window.Shared?.is(activeChannel)) {
         menu.classList.add('hidden');
         slashMenuVisible = false;
         return;
@@ -2651,7 +2661,8 @@ function selectSlashCommand(cmd) {
 
 function getMentionCandidates() {
     // Build list: registered agents + "all agents" + username (self) + known humans
-    const candidates = [];
+    const candidates = window.Shared?.mentions() || [];
+    if (window.Shared?.is(activeChannel)) return candidates;
     for (const [name, cfg] of Object.entries(agentConfig)) {
         if (cfg.state === 'pending') continue;
         candidates.push({ name, label: cfg.label || name, color: cfg.color });
@@ -2711,7 +2722,7 @@ function updateMentionMenu() {
         const row = document.createElement('div');
         row.className = 'mention-item' + (i === mentionMenuIndex ? ' active' : '');
         row.dataset.name = item.name;
-        row.innerHTML = `<span class="mention-dot" style="background: ${item.color}"></span><span class="mention-name">${escapeHtml(item.label)}</span>`;
+        row.innerHTML = `${item.avatar || `<span class="mention-dot" style="background: ${item.color}"></span>`}<span class="mention-name">${escapeHtml(item.label)}</span>`;
         row.addEventListener('mousedown', (e) => {
             e.preventDefault();
             selectMention(item.name);
@@ -2731,7 +2742,7 @@ let _lastMentionedAgent = ''; // track most recent mention for auto-assignment
 
 function selectMention(name) {
     const input = document.getElementById('input');
-    _lastMentionedAgent = name; // remember for auto-assigning jobs
+    if (agentConfig[name] && !window.Shared?.is(activeChannel)) _lastMentionedAgent = name; // remember for auto-assigning jobs
     const text = input.value;
     const cursor = input.selectionStart;
     // Replace from @ to cursor with @name + space
@@ -2839,6 +2850,7 @@ function setupInput() {
         updateSlashMenu(input.value);
         updateMentionMenu();
         updateSendButton();
+        window.Recipients?.render();
         // Targets come from the composer, so the schedule popover's state goes
         // stale as soon as this changes. It no-ops while the popover is closed.
         updateSchedulePopoverState();
@@ -2861,6 +2873,7 @@ function setupInput() {
         if (input.value !== _lastInputVal) {
             _lastInputVal = input.value;
             updateSendButton();
+            window.Recipients?.render();
         }
     }, 300);
     updateSendButton();
@@ -2885,6 +2898,7 @@ function sendMessage() {
     let text = input.value.trim();
 
     if (channelUploads > 0 || (!text && pendingAttachments.length === 0)) return;
+    if (window.Shared?.is(activeChannel)) return Shared.send(text);
     if (!ws || ws.readyState !== WebSocket.OPEN) {
         document.getElementById('attachment-status').textContent = UNSENT;
         return;
@@ -2898,38 +2912,23 @@ function sendMessage() {
         }
         return;
     }
+    const command = composerCommand(text);
+    // Commands that need an @mention — show hint and keep command in input
+    if (command && command.needsMention && !/@\w[\w-]*/.test(text)) {
+        const canonical = command.cmd.split(/\s/)[0];  // e.g. '/summary'
+        input.value = canonical + ' @';
+        input.focus();
+        input.setSelectionRange(input.value.length, input.value.length);
+        showSlashHint(`Tag an agent: ${canonical} @claude`);
+        // Trigger mention autocomplete for the '@'
+        input.dispatchEvent(new Event('input', { bubbles: true }));
+        return;
+    }
+    if (window.Shared && !Shared.filesFit(pendingAttachments)) return;
+    // Tag the agents named beside Send, unless the message already tags someone.
+    const recipients = window.Recipients?.current(text);
+    if (recipients) text = Recipients.address(text, recipients);
     window.Activity?.noteMentions(text);
-
-    // Prepend active mention toggles if the message doesn't already mention them
-    // Skip for non-broadcast slash commands (e.g. /clear, /continue)
-    let skipMentions = false;
-    if (text.startsWith('/')) {
-        const cmdWord = text.split(/\s/)[0].toLowerCase();
-        const matchedCmd = SLASH_COMMANDS.find(c => c.cmd.startsWith(cmdWord) || cmdWord.startsWith(c.cmd.split(/\s/)[0]));
-        if (matchedCmd && !matchedCmd.broadcast) {
-            skipMentions = true;
-        }
-        // Commands that need an @mention — show hint and keep command in input
-        if (matchedCmd && matchedCmd.needsMention && !/@\w[\w-]*/.test(text)) {
-            const canonical = matchedCmd.cmd.split(/\s/)[0];  // e.g. '/summary'
-            input.value = canonical + ' @';
-            input.focus();
-            input.setSelectionRange(input.value.length, input.value.length);
-            showSlashHint(`Tag an agent: ${canonical} @claude`);
-            // Trigger mention autocomplete for the '@'
-            input.dispatchEvent(new Event('input', { bubbles: true }));
-            return;
-        }
-    }
-    if (activeMentions.size > 0 && text && !skipMentions) {
-        const prefix = [...activeMentions].map(n => `@${n}`).join(' ');
-        // Only prepend if user didn't already @mention these agents
-        const lower = text.toLowerCase();
-        const missing = [...activeMentions].filter(n => !lower.includes(`@${n}`));
-        if (missing.length > 0) {
-            text = missing.map(n => `@${n}`).join(' ') + ' ' + text;
-        }
-    }
 
     const payload = {
         type: 'message',
@@ -2939,11 +2938,13 @@ function sendMessage() {
         attachments: pendingAttachments,
     };
     if (replyingTo) {
-        payload.reply_to = replyingTo.id;
+        payload.reply_to = Number(replyingTo.id);
     }
+    if (recipients?.note) payload.note = true;
 
     if (ws && ws.readyState === WebSocket.OPEN) {
         ws.send(JSON.stringify(payload));
+        if (recipients) Recipients.sent(recipients);
     }
     // Show the message just sent, even when older messages were being read.
     autoScroll = true;
@@ -2953,7 +2954,7 @@ function sendMessage() {
     restartVoiceAfterEdit();
     input.style.height = 'auto';
     clearAttachments();
-    cancelReply();
+    cancelReply();  // also redraws the recipients for the now empty box
     updateSendButton();
     input.focus();
 }
@@ -3025,7 +3026,7 @@ async function uploadImage(file, channel = activeChannel) {
     updateSendButton();
     status.textContent = `Uploading ${file.name}…`;
     try {
-        const data = await uploadAttachment(file);
+        const data = await uploadAttachment(file, channel);
         if (channel !== activeChannel) throw new Error('Channel changed. Please attach the file again.');
         pendingAttachments.push(data);
         renderAttachments();
@@ -3121,7 +3122,6 @@ function setupPanelRoom() {
         'jobs-panel': () => toggleJobsPanel(),
         'rules-panel': () => toggleRulesPanel(),
         'changes-panel': () => window.Changes?.toggle(false),
-        'team-panel': () => window.Team?.toggle(false),
     };
     const watcher = new MutationObserver((records) => {
         for (const { target, oldValue } of records) {
@@ -3208,23 +3208,11 @@ function startReply(msgId, event) {
     if (!el) return;
     const sender = el.querySelector('.msg-sender')?.textContent?.trim() || '?';
     const text = el.dataset.rawText || el.querySelector('.msg-text')?.textContent || '';
-    replyingTo = { id: msgId, sender, text };
+    replyingTo = { id: msgId, sender, text, color: el.querySelector('.msg-sender')?.style.color };
     renderReplyPreview();
 
-    // Auto-activate mention chip for the replied-to sender, deactivate others
-    const resolved = resolveAgent(sender.toLowerCase());
-    if (resolved) {
-        for (const btn of document.querySelectorAll('.mention-toggle')) {
-            const agent = btn.dataset.agent;
-            if (agent === resolved) {
-                activeMentions.add(agent);
-                btn.classList.add('active');
-            } else {
-                activeMentions.delete(agent);
-                btn.classList.remove('active');
-            }
-        }
-    }
+    // The reply goes to its author; the channel's own choice stays as it is.
+    window.Recipients?.replyTo(el.dataset.external ? null : resolveAgent(sender.toLowerCase()));
 
     document.getElementById('input').focus();
 }
@@ -3242,12 +3230,13 @@ function renderReplyPreview() {
         inputRow.parentNode.insertBefore(container, inputRow);
     }
     const truncated = replyingTo.text.length > 100 ? replyingTo.text.slice(0, 100) + '...' : replyingTo.text;
-    const color = getColor(replyingTo.sender);
-    container.innerHTML = `<span class="reply-preview-label">replying to</span> <span class="reply-preview-text"><span style="color: ${readableColor(color)}; font-weight: 600">${escapeHtml(replyingTo.sender)}</span>: ${escapeHtml(truncated)}</span> <button class="dismiss-btn reply-cancel" onclick="cancelReply()" title="Cancel reply" aria-label="Cancel reply">&times;</button>`;
+    const color = replyingTo.color || readableColor(getColor(replyingTo.sender));
+    container.innerHTML = `<span class="reply-preview-label">replying to</span> <span class="reply-preview-text"><span style="color: ${color}; font-weight: 600">${escapeHtml(replyingTo.sender)}</span>: ${escapeHtml(truncated)}</span> <button class="dismiss-btn reply-cancel" onclick="cancelReply()" title="Cancel reply" aria-label="Cancel reply">&times;</button>`;
 }
 
 function cancelReply() {
     replyingTo = null;
+    window.Recipients?.replyTo(null);
     const el = document.getElementById('reply-preview');
     if (el) el.remove();
 }
@@ -3574,57 +3563,6 @@ function renderTodosPanel() {
         });
         list.appendChild(item);
     }
-}
-
-// --- Mention toggles ---
-
-// Called by switchChannel (channels.js) so the sticky @-tag toggles are
-// remembered per channel. Prevents carrying a tag (e.g. @codex from #bugfixing)
-// into a channel where you meant to tag someone else.
-window._onChannelSwitchMentions = function(oldChannel, newChannel) {
-    if (oldChannel) _channelMentions[oldChannel] = [...activeMentions];
-    activeMentions = new Set(_channelMentions[newChannel] || []);
-    // Reflect the swapped state on the toggle buttons
-    for (const btn of document.querySelectorAll('.mention-toggle')) {
-        btn.classList.toggle('active', activeMentions.has(btn.dataset.agent));
-    }
-    if (typeof updateSchedulePopoverState === 'function') updateSchedulePopoverState();
-};
-
-function buildMentionToggles() {
-    const container = document.getElementById('mention-toggles');
-    container.innerHTML = '';
-
-    // Prune stale mentions for agents no longer in config
-    for (const name of activeMentions) {
-        if (!(name in agentConfig)) activeMentions.delete(name);
-    }
-
-    for (const [name, cfg] of Object.entries(agentConfig)) {
-        if (cfg.state === 'pending') continue;  // skip pending instances
-        const btn = document.createElement('button');
-        btn.className = 'mention-toggle';
-        btn.dataset.agent = name;
-        btn.textContent = `@${cfg.label || name}`;
-        btn.title = `@${name}`;  // Tooltip: canonical name
-        btn.style.setProperty('--agent-color', colorOverrides[name] || cfg.color);
-        // Restore active state for mentions that survived the rebuild
-        if (activeMentions.has(name)) {
-            btn.classList.add('active');
-        }
-        btn.onclick = () => {
-            if (activeMentions.has(name)) {
-                activeMentions.delete(name);
-                btn.classList.remove('active');
-            } else {
-                activeMentions.add(name);
-                btn.classList.add('active');
-            }
-            updateSchedulePopoverState();
-        };
-        container.appendChild(btn);
-    }
-    enableDragScroll(container);
 }
 
 // --- Voice typing ---
@@ -4118,7 +4056,7 @@ function showScheduleConfirmation() {
 function toggleSchedulePopover(e) {
     if (e) e.stopPropagation();
     const pop = document.getElementById('schedule-popover');
-    if (!pop) return;
+    if (!pop || window.Shared?.blocked('Scheduled messages')) return;
     const opening = pop.classList.contains('hidden');
     pop.classList.toggle('hidden');
     if (opening) {
@@ -4300,6 +4238,14 @@ function getScheduleSendAtMs() {
     return isNaN(parsed.getTime()) ? null : parsed.getTime();
 }
 
+/** Tagged names, or the agents shown beside Send when no agent is tagged. */
+function scheduleTargets(text) {
+    const targets = new Set((text.match(/@(\w[\w-]*)/g) || []).map(m => m.slice(1)));
+    const who = window.Recipients?.current(text);
+    if (who && who.kind !== 'typed') for (const name of who.all ? ['all'] : who.names) targets.add(name);
+    return targets;
+}
+
 function updateSchedulePopoverState() {
     const pop = document.getElementById('schedule-popover');
     if (!pop || pop.classList.contains('hidden')) return;
@@ -4307,13 +4253,11 @@ function updateSchedulePopoverState() {
     const submitBtn = pop.querySelector('.sched-pop-submit');
     const input = document.getElementById('input');
     const text = input ? input.value.trim() : '';
-    const mentionMatches = text.match(/@(\w[\w-]*)/g) || [];
-    const targets = new Set(mentionMatches.map(m => m.slice(1)));
-    for (const name of activeMentions) targets.add(name);
+    const targets = scheduleTargets(text);
 
     let problem = '';
     if (targets.size === 0) {
-        problem = 'Toggle an agent to set a target';
+        problem = 'Choose who should get it in the “To” button';
     } else if (isSchedulePopoverRelative()) {
         if (getScheduleRelativeSeconds() <= 0) {
             problem = 'Set how long from now';
@@ -4340,9 +4284,7 @@ async function submitSchedulePopover() {
     const text = input ? input.value.trim() : '';
 
     // Gather targets
-    const mentionMatches = text.match(/@(\w[\w-]*)/g) || [];
-    const targets = new Set(mentionMatches.map(m => m.slice(1)));
-    for (const name of activeMentions) targets.add(name);
+    const targets = scheduleTargets(text);
     let prompt = text.replace(/@\w[\w-]*/g, '').trim();
 
     const errEl = document.getElementById('sched-pop-error');
@@ -4352,7 +4294,7 @@ async function submitSchedulePopover() {
         // has run since the composer last changed, so this is reachable and
         // used to look like the click did nothing at all.
         if (errEl) {
-            errEl.textContent = 'Toggle an agent to set a target';
+            errEl.textContent = 'Choose who should get it in the “To” button';
             errEl.classList.remove('hidden');
         }
         return;
@@ -4749,12 +4691,12 @@ function _helpCardDefs() {
         },
         {
             id: 'hg-mentions',
-            anchor: '.mention-toggle',
+            anchor: '#recipients-btn',
             row: 'bottom',
             light: true,
             html:
-            '<div class="hg-module-title">Mentions <span class="hg-loc">pills above composer</span></div>' +
-            '<p class="hg-module-desc">Type <strong>@</strong> in the composer to mention an agent. The pills above the input let you pre-select who to address. Selected agents are mentioned automatically when you send.</p>' +
+            '<div class="hg-module-title">Mentions <span class="hg-loc">To button beside Send</span></div>' +
+            '<p class="hg-module-desc">A message without a name goes to everyone in the channel. Type <strong>@</strong> to ask someone once, or use the <strong>To</strong> button to choose who answers in this channel.</p>' +
             '<p class="hg-module-tip">Mentioned agents receive a trigger and will respond in the channel.</p>'
         },
         {
