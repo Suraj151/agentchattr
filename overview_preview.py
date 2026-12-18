@@ -44,11 +44,11 @@ def create_preview(root, port):
             return html[start:html.index(end, start) + len(end)]
         dialog = section('dialog', 'agent-overview') + section('dialog', 'approvals-dialog')
         toggles = section('button', 'approvals-toggle') + section('button', 'overview-toggle')
-        return HTMLResponse(f"""<!DOCTYPE html><html><head><title>AgentChattr · Live</title>
+        return HTMLResponse(f"""<!DOCTYPE html><html><head><title>WingsDesk · Live</title>
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <link rel="stylesheet" href="/static/style.css"><link rel="stylesheet" href="/static/overview.css">
 </head><body><div id="app"><header>{toggles}<nav id="ov-names" aria-label="Agent details"></nav></header>
-<iframe title="Live AgentChattr" id="live-room" src="http://127.0.0.1:8300/"></iframe></div>{dialog}
+<iframe title="Live WingsDesk" id="live-room" src="http://127.0.0.1:8300/"></iframe></div>{dialog}
 <script nonce="{nonce}">window.__SESSION_TOKEN__="{token}";window.overviewPreview=true;</script>
 <script src="/static/overview.js"></script>
 </body></html>""")

@@ -49,7 +49,7 @@ function privateHandoff(who) {
     notice.setAttribute('role', 'status');
     notice.id = 'private-handoff';
     notice.append(item('strong', 'Private review requested for ' + who),
-        item('p', 'Look for the separate AgentChattr · Private review window on the agent’s desktop. If it is hidden, use your window switcher. If it could not open, check the agent terminal. This step grants no permission.'));
+        item('p', 'Look for the separate WingsDesk · Private review window on the agent’s desktop. If it is hidden, use your window switcher. If it could not open, check the agent terminal. This step grants no permission.'));
     const dismiss = item('button', 'Dismiss notice');
     dismiss.type = 'button';
     dismiss.onclick = () => notice.remove();
@@ -83,7 +83,7 @@ function show(record) {
         const fields = {channel:'Channel', job_id:'Job', sender:'Sender', reply_to:'Reply to',
             image_path:'Image', choices:'Choices', since_id:'After message', limit:'Message limit'};
         const lines = [];
-        if (!input.channel && !input.job_id) lines.push('Destination selected by AgentChattr');
+        if (!input.channel && !input.job_id) lines.push('Destination selected by WingsDesk');
         for (const [key, value] of Object.entries(input)) {
             if (key === 'message' && typeof value === 'string') continue;
             const label = Object.hasOwn(fields, key) ? fields[key] : JSON.stringify(key);

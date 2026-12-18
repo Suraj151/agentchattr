@@ -1,0 +1,77 @@
+/* Team room panel. Reuses the Changes panel header and layout. */
+#team-toggle {
+    background: var(--bg-input); color: var(--text-on-accent); border: 1px solid var(--border-strong);
+    border-radius: 8px; padding: 6px 10px; font: inherit; font-size: 13px; cursor: pointer; flex: none;
+    position: relative;
+}
+#team-toggle:hover, #team-toggle.active { background: var(--accent); }
+#team-toggle .jobs-badge { position: absolute; top: -6px; right: -6px; }
+#team-panel {
+    --panel-w: 380px;
+    width: var(--panel-w);
+    min-width: 260px;
+    max-width: 60vw;
+    flex-shrink: 0;
+    background: var(--bg-header);
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+    border-left: 1px solid var(--border);
+    transition: margin-right 0.25s ease, opacity 0.2s ease;
+}
+#team-panel.hidden {
+    margin-right: calc(-1 * var(--panel-w));
+    opacity: 0;
+    pointer-events: none;
+    visibility: hidden;
+}
+#team-body { flex: 1; min-height: 0; display: flex; flex-direction: column; overflow: auto; padding: 10px 12px; font-size: 13px; }
+#team-body h3 { margin: 14px 0 6px; font-size: 14px; }
+.team-lead { margin: 0 0 4px; }
+.team-muted { opacity: .7; }
+.team-small { font-size: 12px; margin: 6px 0; }
+.team-note { margin: 6px 0; padding: 6px 8px; border-radius: 6px; background: rgba(240, 180, 60, .12); font-size: 12px; }
+.team-error { color: var(--error, #e5534b); margin: 6px 0; }
+.team-join, .team-host { display: flex; flex-direction: column; gap: 8px; }
+.team-join input, .team-invite input, .team-compose textarea {
+    background: var(--bg-input); color: inherit; border: 1px solid var(--border-strong); border-radius: 8px;
+    padding: 7px 9px; font: inherit; min-width: 0;
+}
+.team-preview:empty { display: none; }
+.team-primary, .team-secondary {
+    border-radius: 8px; padding: 7px 12px; font: inherit; cursor: pointer; border: 1px solid var(--border-strong);
+    color: var(--text-on-accent); background: var(--bg-input);
+}
+.team-primary { background: var(--accent); border-color: transparent; color: #fff; }
+.team-primary:disabled, .team-secondary:disabled { opacity: .5; cursor: default; }
+.team-link { background: none; border: none; color: var(--accent); cursor: pointer; padding: 2px 4px; font: inherit; }
+.team-roomhead { overflow-wrap: anywhere; }
+.team-members { list-style: none; margin: 8px 0; padding: 0; display: flex; flex-direction: column; gap: 4px; }
+.team-member { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.team-who { font-weight: 600; }
+.team-agents { display: flex; flex-wrap: wrap; gap: 4px; flex: 1; }
+.team-agent-chip { font-size: 12px; border: 1px solid var(--border); border-radius: 999px; padding: 1px 8px; }
+.team-mine { margin: 6px 0; border: 1px solid var(--border); border-radius: 8px; padding: 6px 10px; }
+.team-mine summary { cursor: pointer; font-weight: 600; }
+.team-agentlist { display: flex; flex-direction: column; gap: 4px; margin-top: 6px; }
+.team-toggle { display: flex; align-items: center; gap: 8px; cursor: pointer; min-height: 28px; }
+.team-toggle input { width: 18px; height: 18px; accent-color: var(--accent); }
+.team-invitebox { margin: 6px 0; }
+.team-invite { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
+.team-invite input { flex: 1; }
+.team-messages { flex: 1; min-height: 120px; overflow-y: auto; display: flex; flex-direction: column; gap: 4px;
+    border-top: 1px solid var(--border); margin-top: 8px; padding-top: 8px; }
+.team-msg { display: flex; flex-wrap: wrap; gap: 6px; overflow-wrap: anywhere; }
+.team-msg-who { font-weight: 600; }
+.team-msg.mine .team-msg-who { color: var(--accent); }
+.team-msg-text { white-space: pre-wrap; flex: 1 1 100%; }
+.team-msg.pending { opacity: .6; cursor: pointer; }
+.team-msg-state { font-size: 11px; opacity: .8; }
+.team-compose { display: flex; gap: 6px; margin-top: 8px; }
+.team-compose textarea { flex: 1; resize: none; }
+.team-leave { align-self: flex-start; margin-top: 8px; color: var(--error, #e5534b); }
+@media (max-width: 600px) {
+    #team-panel:not(.hidden) {
+        position: fixed; top: 0; left: 0; width: 100vw; height: 100dvh; min-width: 0; max-width: 100vw; z-index: 40;
+    }
+}

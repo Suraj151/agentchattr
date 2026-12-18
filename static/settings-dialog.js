@@ -29,7 +29,7 @@
           help: 'Agents see this name and use it when they @mention you. Up to 20 characters. Saved when you leave the field or press Enter.' },
         { cat: 'general', id: 'setting-subtitle', label: 'This server', room: true,
           note: 'A short label shown next to the room title.',
-          help: 'Use it to tell several AgentChattr servers apart, for example in window and tab titles. Up to 40 characters. Leave it empty to show nothing.' },
+          help: 'Use it to tell several WingsDesk servers apart, for example in window and tab titles. Up to 40 characters. Leave it empty to show nothing.' },
         { cat: 'general', id: 'setting-hops', move: function () { return byId('setting-hops').closest('.sched-num-wrap'); },
           label: 'Loop guard', room: true,
           note: 'Agent-to-agent hops allowed before the room pauses.',

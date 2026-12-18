@@ -149,6 +149,8 @@ class Switch:
         self.next_session = None
         self.compact = None
         self.permissions = None
+        self.managed_pane = None
+        self.published_pane = None
 
     def requested(self):
         if self.next_session is not None:
@@ -172,6 +174,18 @@ class Switch:
                     ticket.with_suffix(".live-ready").touch(mode=0o600, exist_ok=False)
                 except OSError:
                     self.permissions = None
+        if self.managed_pane:
+            pane = self.managed_pane()
+            if pane != self.published_pane:
+                marker = ticket.with_suffix(".pane")
+                try:
+                    marker.unlink(missing_ok=True)
+                    if pane:
+                        with marker.open("xb") as out:
+                            out.write(ticket.read_bytes() + b" " + pane)
+                    self.published_pane = pane
+                except OSError:
+                    pass
         if self.compact and not ticket.with_suffix(".switch").exists():
             from desktop_compact import consume
             consume(ticket, self.compact)
@@ -198,6 +212,8 @@ class Switch:
 
     def close(self):
         if self.ticket:
+            self.published_pane = None
+            self.ticket.with_suffix(".pane").unlink(missing_ok=True)
             self.ticket.with_suffix(".compact").unlink(missing_ok=True)
             self.ticket.with_suffix(".permissions").unlink(missing_ok=True)
             self.ticket.with_suffix(".live-ready").unlink(missing_ok=True)
@@ -221,7 +237,7 @@ def request_switch(directory, name, provider, expected, parent):
                 f"Restart @{name} once to enable session switching.\n\n"
                 f"Save your work and exit @{name} in its terminal. Wait for it to disconnect, "
                 f"then choose Workspace → Start {label}… → Choose session… to resume.\n\n"
-                "You can leave AgentChattr and the server running."
+                "You can leave WingsDesk and the server running."
             )
         return ticket, ticket.read_text("ascii")
     ticket, nonce = check()
@@ -294,6 +310,7 @@ def run_managed(run_agent, options, control, provider, folder, initial):
         delivery = send
         switch.compact = getattr(send, "compact", None)
         switch.permissions = getattr(send, "permissions", None)
+        switch.managed_pane = getattr(send, "managed_pane", None)
         ready.set()
         if not watching:
             options["start_watcher"](dispatch)

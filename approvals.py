@@ -29,6 +29,10 @@ LIMIT_NOTICE = "Usage limit reached"
 
 
 def parse_prompt(provider, pane):
+    if provider == "claude":
+        from claude_account import NOTICE, visible
+        if visible(pane):
+            return NOTICE
     if provider == "codex" and model_menu(pane):
         return MODEL_CHOICE
     tail = pane[-12000:].strip()
@@ -94,6 +98,11 @@ def pending(directory, name, provider, *, single=False):
     if not re.fullmatch(r"[a-zA-Z0-9_-]{1,64}", name):
         return None
     root = Path(directory).resolve()
+    if provider == "claude":
+        from claude_account import active_prompt
+        screen = active_prompt(root, name)
+        if screen is not None:
+            return parse_prompt(provider, screen)
     private = root / ("tmux-" + provider)
     env = os.environ.copy()
     if private.is_dir():

@@ -81,6 +81,14 @@ class ProxyTransportTests(unittest.TestCase):
         response = connection.getresponse()
         return response.status, response.getheaders(), response.read()
 
+    def test_truncated_upstream_response_and_recovery(self):
+        for status in (200, 500):
+            self.upstream.responses["POST"] = (status, [("Content-Length", "10"),
+                                                        ("Connection", "close")], b"x")
+            self.assertEqual(self._request("POST", body=b"{}")[0], 502)
+        self.upstream.responses["POST"] = (200, [], b"ok")
+        self.assertEqual(self._request("POST", body=b"{}")[2], b"ok")
+
     def test_initialize_response_has_one_case_insensitive_session_header(self):
         self.upstream.responses["POST"] = (
             200,

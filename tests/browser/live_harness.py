@@ -1,0 +1,152 @@
+"""Shared harness: a real run.py on spare ports with temporary data and HOME, plus headless Chrome over CDP.
+
+Never touches the user's room, data or desktop key. Use as a context manager:
+
+    with LiveRoom() as room:
+        room.js("1 + 1")
+"""
+import json
+import os
+import shutil
+import socket
+import subprocess
+import sys
+import tempfile
+import time
+from pathlib import Path
+from urllib.request import Request, urlopen
+
+from websockets.sync.client import connect
+
+ROOT = Path(__file__).resolve().parents[2]
+
+
+def free_port():
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        return s.getsockname()[1]
+
+
+class LiveRoom:
+    def __init__(self, width=1280, height=800):
+        self.width, self.height = width, height
+        self.seq = 0
+
+    # --- HTTP API (as an agent) ---
+    def post(self, path, body, token=None):
+        headers = {"Content-Type": "application/json"}
+        if token:
+            headers["Authorization"] = "Bearer " + token
+        with urlopen(Request(self.base + path, json.dumps(body).encode(), headers), timeout=10) as r:
+            return json.load(r)
+
+    def register(self, base="claude"):
+        reg = self.post("/api/register", {"base": base})
+        self.post(f"/api/heartbeat/{reg['name']}", {"active": False}, reg["token"])
+        return reg["name"], reg["token"]
+
+    # --- CDP ---
+    def call(self, method, **params):
+        self.seq += 1
+        self.ws.send(json.dumps(dict(id=self.seq, method=method, params=params)))
+        while True:
+            r = json.loads(self.ws.recv(timeout=30))
+            if r.get("id") == self.seq:
+                if "error" in r:
+                    raise RuntimeError(f"{method}: {r['error']}")
+                return r["result"]
+            self.events.append(r)
+
+    def js(self, expr):
+        r = self.call("Runtime.evaluate", expression=expr, returnByValue=True, awaitPromise=True)
+        if "exceptionDetails" in r:
+            raise AssertionError(r["exceptionDetails"].get("exception", {}).get("description") or r)
+        return r["result"].get("value")
+
+    def wait(self, expr, what, tries=200):
+        for _ in range(tries):
+            if self.js(expr):
+                return
+            time.sleep(.05)
+        raise AssertionError(f"{what}: {expr}")
+
+    def resize(self, width, height):
+        self.call("Emulation.setDeviceMetricsOverride", width=width, height=height, deviceScaleFactor=1,
+                  mobile=width < 600)
+
+    def open_page(self):
+        self.call("Page.navigate", url=self.base + "/")
+        self.wait("typeof ws !== 'undefined' && ws && ws.readyState === 1 && !!document.querySelector('#input')",
+                  "page connected")
+
+    def __enter__(self):
+        chrome = shutil.which("google-chrome") or shutil.which("chromium")
+        if not chrome:
+            raise SystemExit("Install Chrome or Chromium to run this test")
+        self._tmp = tempfile.TemporaryDirectory()
+        self._profile = tempfile.TemporaryDirectory()
+        tmp = Path(self._tmp.name)
+        (tmp / "data").mkdir()
+        home = tmp / "home"
+        home.mkdir()
+        self.home, self.tmp = home, tmp
+        port, http_port, sse_port = free_port(), free_port(), free_port()
+        self.base = f"http://127.0.0.1:{port}"
+        env = dict(os.environ, AGENTCHATTR_SKIP_TOOL_CHECK="1", HOME=str(home))
+        self.server = subprocess.Popen(
+            [sys.executable, "run.py", "--port", str(port), "--mcp-http-port", str(http_port),
+             "--mcp-sse-port", str(sse_port), "--data-dir", str(tmp / "data"), "--upload-dir", str(tmp / "uploads")],
+            cwd=ROOT, env=env, stdout=subprocess.DEVNULL, stderr=open(tmp / "server.err", "w"))
+        self.chrome = None
+        try:
+            for _ in range(150):
+                try:
+                    urlopen(self.base + "/", timeout=1).read()
+                    break
+                except OSError:
+                    if self.server.poll() is not None:
+                        raise RuntimeError("server exited: " + (tmp / "server.err").read_text()[-2000:])
+                    time.sleep(.2)
+            self.chrome = subprocess.Popen([chrome, "--headless", "--mute-audio", "--remote-debugging-port=0",
+                                            f"--user-data-dir={self._profile.name}", "--no-first-run",
+                                            "--js-flags=--expose-gc", "about:blank"], stderr=subprocess.DEVNULL)
+            port_file = Path(self._profile.name) / "DevToolsActivePort"
+            for _ in range(100):
+                if port_file.exists():
+                    break
+                time.sleep(.1)
+            dport = int(port_file.read_text().splitlines()[0])
+            with urlopen(f"http://127.0.0.1:{dport}/json/list", timeout=5) as r:
+                page = next(t for t in json.load(r) if t["type"] == "page")
+            self.ws = connect(page["webSocketDebuggerUrl"], max_size=None)
+            self.events = []
+            self.call("Page.enable")
+            self.call("Network.enable")
+            key = (home / ".local" / "state" / "agentchattr" / f"desktop-{port}.key").read_text().strip()
+            self.call("Network.setExtraHTTPHeaders", headers={"x-agentchattr-desktop": key})
+            self.resize(self.width, self.height)
+        except BaseException:
+            self.__exit__(None, None, None)
+            raise
+        self.server_err = tmp / "server.err"
+        return self
+
+    def __exit__(self, *exc):
+        try:
+            if getattr(self, "ws", None):
+                self.ws.close()
+        except Exception:
+            pass
+        if self.chrome:
+            self.chrome.terminate()
+            try:
+                self.chrome.wait(timeout=10)
+            except subprocess.TimeoutExpired:
+                self.chrome.kill()
+        self.server.terminate()
+        try:
+            self.server.wait(timeout=10)
+        except subprocess.TimeoutExpired:
+            self.server.kill()
+        self._profile.cleanup()
+        self._tmp.cleanup()

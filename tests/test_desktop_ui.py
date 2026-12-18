@@ -183,6 +183,18 @@ class ClientTests(unittest.TestCase):
 
 
 class NotifyTests(unittest.TestCase):
+    def test_quiet_prevents_banners_and_does_not_replay(self):
+        import desktop_ui
+        n = desktop_ui.Notifier()
+        n.quiet = True
+        snap = desktop_ui.parse_overview([dict(name="claude", state="approval")])
+        self.assertFalse(n.changes(snap))
+        n.quiet = False
+        self.assertFalse(n.changes(snap))
+        n.changes(desktop_ui.parse_overview([]))
+        self.assertTrue(n.changes(snap))
+        self.assertEqual(n.target, "claude")
+
     def test_notifies_once_per_new_wait(self):
         n = du.Notifier()
         waiting = du.parse_overview({"agents": [{"name": "codex", "label": "Codex", "state": "approval"}]})
@@ -237,7 +249,7 @@ class WindowTests(unittest.TestCase):
         rows = [dict(ROWS[0], state="approval"), ROWS[1]]
         ui, _ = make(rows)
         ui.tick()
-        self.assertEqual(ui.window.title, "AgentChattr (1 waiting)")
+        self.assertEqual(ui.window.title, "WingsDesk (1 waiting)")
         snap, messages = ui.tray.updates[-1]
         self.assertEqual(messages, ["Claude is waiting for your approval in its terminal."])
         self.assertIn("Claude (claude-opus-5-5): approval", du.tooltip(snap))
@@ -323,7 +335,7 @@ class WindowTests(unittest.TestCase):
         ui.tick()
         self.assertIn("chat server will stop", du.quit_message(ui.snapshot, owns_server=True))
         self.assertIn("keep running", du.quit_message(ui.snapshot, owns_server=False))
-        self.assertEqual(du.quit_message(du.Snapshot()), "Quit AgentChattr?")
+        self.assertEqual(du.quit_message(du.Snapshot()), "Quit WingsDesk?")
 
     def test_confirm_quit_yes_destroys_no_keeps(self):
         import threading
@@ -367,7 +379,7 @@ class ApiTests(unittest.TestCase):
 
     def test_api_surface_is_minimal(self):
         public = sorted(n for n in dir(du.DesktopApi) if not n.startswith("_"))
-        self.assertEqual(public, ["notifications", "request_compact", "request_permissions", "request_stop", "request_switch", "status"])
+        self.assertEqual(public, ["notifications", "open_in_editor", "request_compact", "request_permissions", "request_stop", "request_switch", "review_account", "status"])
 
 
 if __name__ == "__main__":

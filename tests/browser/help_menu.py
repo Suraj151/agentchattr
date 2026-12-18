@@ -45,7 +45,7 @@ def exercise(ws, url):
         window.deliver = e => testWS.onmessage({data: JSON.stringify(e)});
         const base = {current: '0.6.0', install: 'git', revision: '3132fda', branch: 'dev', python: '3.12.3',
                       repo: 'example/agentchattr', url: 'https://example.invalid/agentchattr',
-                      steps: ['Quit AgentChattr.', 'In the install folder run `git pull --ff-only`.', 'Start AgentChattr again.']};
+                      steps: ['Quit WingsDesk.', 'In the install folder run `git pull --ff-only`.', 'Start WingsDesk again.']};
         window.fakeUpdate = Object.assign({}, base, {state: 'current', latest: '3132fda', available: false, checked_at: 1766050000});
         const realFetch = window.fetch.bind(window);
         const ok = body => Promise.resolve(new Response(JSON.stringify(body), {status: 200, headers: {'Content-Type': 'application/json'}}));
@@ -61,6 +61,11 @@ def exercise(ws, url):
         call('Emulation.setDeviceMetricsOverride', width=width, height=height, deviceScaleFactor=1, mobile=width < 600)
         call('Page.navigate', url=url + '/')
         wait("!!window.testWS?.onmessage && !!window.HelpMenu && !!document.querySelector('#help-menu')")
+        assert js("document.title") == "WingsDesk"
+        assert js("document.querySelector('.header-logo').getAttribute('src')") == "/static/wingsdesk.png"
+        assert js("document.querySelector('link[rel=icon]').getAttribute('href')") == "/static/wingsdesk.ico"
+        js("deliver({type:'settings',data:{title:'Custom room',subtitle:'Lab'}})")
+        assert js("document.title") == "Custom room - Lab"
         js("localStorage.removeItem('agentchattr-dismissed-update')")
         js("deliver({type:'settings',data:{username:'tester'}}); deliver({type:'history',messages:[]}); deliver({type:'history_complete'})")
         assert not js("!!document.querySelector('#update-pill')"), "old update pill should be gone"
@@ -70,7 +75,7 @@ def exercise(ws, url):
         assert js(visible + "('#help-menu')")
         assert js("document.querySelector('#help-btn').getAttribute('aria-expanded')") == 'true'
         labels = js("[...document.querySelectorAll('#help-menu [role=menuitem]')].map(b => b.textContent)")
-        assert labels == ['Guide', 'Keyboard shortcuts', 'Check for updates…', 'About AgentChattr'], labels
+        assert labels == ['Guide', 'Keyboard shortcuts', 'Check for updates…', 'About WingsDesk'], labels
         js("document.querySelector('#help-menu').dispatchEvent(new KeyboardEvent('keydown', {key: 'ArrowDown', bubbles: true}))")
         assert js("document.activeElement.textContent") == 'Keyboard shortcuts'
         js("document.querySelector('#help-menu').dispatchEvent(new KeyboardEvent('keydown', {key: 'Escape', bubbles: true}))")

@@ -126,10 +126,16 @@ class LauncherTests(unittest.TestCase):
             install.desktop_arg("bad\nname")
 
     def test_mac_app(self):
-        with patch.object(Path, "home", return_value=self.root), patch.object(sys, "platform", "darwin"):
+        with (patch.object(Path, "home", return_value=self.root),
+              patch.object(sys, "platform", "darwin"),
+              patch.object(install.subprocess, "run") as convert):
             app = install.shortcut(self.root / "my app/python")
         info = plistlib.loads((app / "Contents/Info.plist").read_bytes())
         script = app / "Contents/MacOS" / info["CFBundleExecutable"]
+        self.assertEqual(app.name, "WingsDesk.app")
+        self.assertEqual(info["CFBundleIdentifier"], "org.agentchattr.desktop")
+        self.assertEqual(info["CFBundleIconFile"], "WingsDesk.icns")
+        self.assertIn(str(install.ROOT / "static/wingsdesk.png"), convert.call_args.args[0])
         self.assertIn("exec ", script.read_text())
 
     def test_windows_shortcut_paths_are_data(self):
@@ -138,6 +144,8 @@ class LauncherTests(unittest.TestCase):
             install.shortcut(self.root / "space ' test/python.exe")
         self.assertNotIn("space ' test", run.call_args.args[0][-1])
         self.assertIn("pythonw.exe", run.call_args.kwargs["env"]["AC_EXE"])
+        self.assertIn("wingsdesk.ico", run.call_args.args[0][-1])
+        self.assertTrue(run.call_args.kwargs["env"]["AC_LINK"].endswith("WingsDesk.lnk"))
 
 
 if __name__ == "__main__":

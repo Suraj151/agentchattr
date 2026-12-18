@@ -7,6 +7,7 @@ pywebview/PySide6 are not importable.
 import json
 import os
 import subprocess
+import tempfile
 import sys
 import threading
 import time
@@ -114,8 +115,8 @@ class RealGui(unittest.TestCase):
         self.assertTrue(r["url"].startswith("http://127.0.0.1:"), r)
         self.assertEqual(r["api_status"]["agents"][0]["name"], "claude")
         self.assertNotIn("SECRET", json.dumps(r["api_status"]))
-        self.assertEqual(sorted(r["api_keys"]), ["notifications", "request_compact", "request_permissions", "request_stop", "request_switch", "status"])
-        self.assertEqual(r["title"], "AgentChattr (1 waiting)")
+        self.assertEqual(sorted(r["api_keys"]), ["notifications", "open_in_editor", "request_compact", "request_permissions", "request_stop", "request_switch", "review_account", "status"])
+        self.assertEqual(r["title"], "WingsDesk (1 waiting)")
 
     def test_no_tray_close_quits_cleanly(self):
         r = run_scenario("no_tray_close", timeout=40)
@@ -130,6 +131,25 @@ class RealGui(unittest.TestCase):
         self.assertTrue(r["still_running_after_close"])
         self.assertFalse(r["visible_after_close"])
         self.assertTrue(r["loop_exited"])
+
+    @unittest.skipUnless(os.environ.get("AGENTCHATTR_TEST_TRAY_CYCLES") == "1",
+                         "opt in to repeated Qt tray lifecycle checks")
+    def test_tray_cycles(self):
+        with tempfile.TemporaryDirectory() as home:
+            r = run_scenario("tray_cycles", timeout=75, extra_env={
+                "HOME": home, "TMPDIR": home, "XDG_CACHE_HOME": home + "/cache",
+                "XDG_CONFIG_HOME": home + "/config", "XDG_DATA_HOME": home + "/data",
+                "QTWEBENGINE_CHROMIUM_FLAGS": "--disable-gpu --mute-audio",
+            })
+        self.assertEqual(r["_rc"], 0, r["_stderr"][-3000:])
+        self.assertTrue(r["loop_exited"])
+        self.assertEqual(r["cycles"], 25)
+        self.assertEqual(len(r["retained"]), 5)
+        baseline = r["retained"][0]
+        for sample in r["retained"][1:]:
+            for key in baseline:
+                self.assertLessEqual(sample[key], baseline[key], r["retained"])
+        self.assertFalse(qt_thread_warnings(r["_stderr"]))
 
     def test_foreign_origin_api_returns_null(self):
         r = run_scenario("foreign_origin")

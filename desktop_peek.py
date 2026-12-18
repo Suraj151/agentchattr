@@ -1,0 +1,223 @@
+"""Native-only, on-demand snapshots of this room's managed terminal panes."""
+from concurrent.futures import Future
+from dataclasses import dataclass
+import os
+from pathlib import Path
+import re
+import shutil
+import subprocess
+import threading
+import time
+
+from config_loader import desktop_tools
+from desktop_agents import control_path, live_instances
+
+_ID = "#{pid} #{session_id} #{pane_id} #{pane_pid} #{pane_current_command} #{pane_dead} #{pane_in_mode}"
+_SECRET = re.compile(
+    r"(?i)password|passwd|secret|api[ _-]?key|authorization|bearer|credential|cookie|"
+    r"private key|(?:access|refresh|session)[ _-]?token|token\s*['\"]?\s*[:=]|"
+    r"\b(?:sk-|gh[pousr]_|xox[baprs]-|AKIA)|[a-z0-9_+/=-]{32,}|"
+    r"https?://\S*[@?#]|\S+@\S+\.\w+")
+_guard = threading.Lock()
+_next = 0.
+
+
+def masked(raw):
+    lines = raw.decode("utf-8", "replace").splitlines()
+    if any("PRIVATE KEY" in line.upper() for line in lines):
+        return "[Private key material hidden]"
+    safe = []
+    for line in lines:
+        line = "".join(c for c in line if c.isprintable())
+        safe.append("[Sensitive line hidden]" if _SECRET.search(line) else line)
+    return "\n".join(safe)[-24000:]
+
+
+@dataclass(frozen=True, repr=False)
+class Target:
+    name: str
+    provider: str
+    token: str
+    nonce: bytes
+    identity: bytes
+
+
+def target(directory, name):
+    row = live_instances(directory).get(name, {})
+    if row.get("state") != "active" or row.get("base") not in ("claude", "codex"):
+        raise ValueError
+    ready = control_path(directory, row["token"])
+    ticket, marker = ready.with_suffix(".sessions"), ready.with_suffix(".pane")
+    if (any(p.is_symlink() or not p.is_file() or p.stat().st_size > 256
+            for p in (ready, ticket, marker))
+            or any(ready.with_suffix(s).exists() for s in (".stop", ".switch"))):
+        raise ValueError
+    nonce, _, owner = marker.read_bytes().partition(b" ")
+    if (not re.fullmatch(rb"[0-9a-f]{32}", nonce) or ticket.read_bytes() != nonce
+            or not re.fullmatch(rb"\d+ \$\d+ %\d+ \d+", owner)):
+        raise ValueError
+    return Target(name, row["base"], row["token"], nonce, owner)
+
+
+def capture(directory, selected):
+    tmux = desktop_tools().get("tmux") or shutil.which("tmux")
+    if not tmux or selected != target(directory, selected.name):
+        raise ValueError
+    pane = selected.identity.split()[2].decode("ascii")
+    expected = selected.identity + b" " + selected.provider.encode() + b" 0 0"
+    env = os.environ.copy()
+
+    def run(*args):
+        return subprocess.run([tmux, *args], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                              env=env, timeout=1, check=True).stdout
+
+    def matches():
+        return run("display-message", "-p", "-t", pane, _ID).strip() == expected
+
+    try:
+        found = matches()
+    except (OSError, subprocess.SubprocessError):
+        found = False
+    if not found:
+        env.pop("TMUX", None)
+        env.pop("TMUX_PANE", None)
+        env["TMUX_TMPDIR"] = str(Path(directory).resolve() / ("tmux-" + selected.provider))
+        if not matches():
+            raise ValueError
+    raw = run("capture-pane", "-p", "-J", "-t", pane)
+    if not matches() or selected != target(directory, selected.name):
+        raise ValueError
+    return masked(raw)
+
+
+def snapshot(directory, selected):
+    global _next
+    if not _guard.acquire(False):
+        return "A snapshot is in progress."
+    try:
+        if time.monotonic() < _next:
+            return "Wait a second before refreshing."
+        _next = time.monotonic() + 1
+        return capture(directory, selected)
+    finally:
+        _guard.release()
+
+
+def show_peek(ui, parent):
+    from qtpy import QtCore, QtGui, QtWidgets as W
+    from desktop_compact import idle, submit
+    if getattr(getattr(ui, "room_server", None), "guest", False):
+        return None
+    previous = getattr(ui, "_peek_dialog", None)
+    if previous is not None:
+        previous.raise_()
+        previous.activateWindow()
+        return previous
+    dialog = ui._peek_dialog = W.QDialog(parent)
+    dialog.setAttribute(QtCore.Qt.WidgetAttribute.WA_DeleteOnClose)
+    dialog.setWindowTitle("Terminal preview")
+    dialog.resize(760, 460)
+    layout = W.QVBoxLayout(dialog)
+    layout.addWidget(W.QLabel("Local snapshot only. Common secrets are masked. Other private text may be visible."))
+    picker = W.QComboBox()
+    layout.addWidget(picker)
+    screen = W.QPlainTextEdit()
+    screen.setReadOnly(True)
+    screen.setUndoRedoEnabled(False)
+    screen.setTextInteractionFlags(QtCore.Qt.TextInteractionFlag.NoTextInteraction)
+    screen.setContextMenuPolicy(QtCore.Qt.ContextMenuPolicy.NoContextMenu)
+    screen.setFont(QtGui.QFontDatabase.systemFont(QtGui.QFontDatabase.SystemFont.FixedFont))
+    layout.addWidget(screen)
+    bar = W.QHBoxLayout()
+    layout.addLayout(bar)
+    refresh, compact, stop, close = [W.QPushButton(t) for t in ("Refresh", "Compact…", "Stop…", "Close")]
+    for button in (refresh, compact, stop, close):
+        button.setAutoDefault(False)
+        bar.addWidget(button)
+    close.setDefault(True)
+    close.clicked.connect(dialog.reject)
+    bridge = getattr(ui, "stop_bridge", None)
+    directory = ui.data_dir
+    for name in sorted(live_instances(directory)):
+        try:
+            picker.addItem("@" + name, target(directory, name))
+        except (ValueError, OSError):
+            continue
+
+    timer = QtCore.QTimer(dialog)
+    result = None
+
+    def ready():
+        selected = picker.currentData()
+        picker.setEnabled(True)
+        refresh.setEnabled(bool(selected))
+        compact.setEnabled(bool(selected and bridge and idle(ui, selected.name, selected.token)))
+        stop.setEnabled(bool(selected and bridge))
+
+    def finish():
+        nonlocal result
+        if result.done():
+            timer.stop()
+            screen.setPlainText(result.result())
+            screen.verticalScrollBar().setValue(screen.verticalScrollBar().maximum())
+            result = None
+            ready()
+
+    def start(operation):
+        nonlocal result
+        if result is not None:
+            return
+        for widget in (picker, refresh, stop, compact):
+            widget.setEnabled(False)
+        screen.setPlainText("Working…")
+        result = Future()
+
+        def work(future):
+            try:
+                future.set_result(operation())
+            except Exception:
+                future.set_result("Unavailable. Reopen Terminal preview to check connected agents.")
+
+        threading.Thread(target=work, args=(result,), daemon=True).start()
+        timer.start(60)
+
+    def update():
+        selected = picker.currentData()
+        if selected:
+            start(lambda: snapshot(directory, selected))
+        else:
+            screen.setPlainText("No verified terminals. Start a managed Codex or Claude session.")
+            ready()
+
+    def action(is_compact):
+        selected = picker.currentData()
+        try:
+            if selected != target(directory, selected.name):
+                raise ValueError
+        except (OSError, ValueError):
+            screen.setPlainText("Session changed. Reopen Terminal preview.")
+            return
+        if not is_compact:
+            bridge.requested.emit(selected.name, selected.token)
+            return
+        confirmation = Future()
+        bridge.compact.emit(selected.name, selected.token, confirmation)
+        if confirmation.done() and confirmation.result():
+            ticket = control_path(directory, selected.token).with_suffix(".sessions")
+            start(lambda: "Compact request: " + submit(ui, selected.name, selected.token, ticket,
+                                                       selected.nonce.decode("ascii")))
+
+    def clear():
+        timer.stop()
+        screen.clear()
+        ui._peek_dialog = None
+
+    timer.timeout.connect(finish)
+    refresh.clicked.connect(update)
+    picker.currentIndexChanged.connect(update)
+    compact.clicked.connect(lambda: action(True))
+    stop.clicked.connect(lambda: action(False))
+    dialog.finished.connect(clear)
+    dialog.show()
+    update()
+    return dialog

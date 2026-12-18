@@ -1,12 +1,12 @@
 #!/bin/sh
-# AgentChattr Desktop setup. Finds a usable Python (3.11+ with venv), otherwise
+# WingsDesk setup. Finds a usable Python (3.11+ with venv), otherwise
 # uses uv, and if neither exists downloads uv (official installer, this folder
 # only, no sudo, PATH untouched) to fetch a private Python 3.12.
 set -eu
 cd "$(dirname "$0")/.."
 ROOT=$(pwd)
 
-for py in python3.12 python3.11 python3.13 python3 "$HOME"/.local/share/agentchattr/.tools/python/cpython-3.12-*/bin/python3.12; do
+for py in "$ROOT/.tools/desktop-qt/bin/python" python3.12 python3.11 python3.13 python3 "$ROOT"/.tools/python/cpython-3.12-*/bin/python3.12; do
     if command -v "$py" >/dev/null 2>&1 &&
        "$py" -c 'import sys, venv, ensurepip; sys.exit(sys.version_info < (3,11))' >/dev/null 2>&1; then
         exec "$py" install_desktop.py "$@"
@@ -15,7 +15,7 @@ done
 
 find_uv() {
     for uv in "$ROOT/.tools/uv/uv" "$(command -v uv 2>/dev/null || true)" \
-              "$HOME/.local/share/agentchattr/.tools/bin/uv" "$HOME/.local/bin/uv" "$HOME/.cargo/bin/uv"; do
+              "$ROOT/.tools/bin/uv" "$HOME/.local/bin/uv" "$HOME/.cargo/bin/uv"; do
         if [ -n "$uv" ] && [ -x "$uv" ] && "$uv" --version >/dev/null 2>&1; then
             echo "$uv"
             return 0

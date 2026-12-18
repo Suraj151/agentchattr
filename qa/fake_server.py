@@ -1,4 +1,4 @@
-"""Controllable fake AgentChattr server for desktop QA (no real agents).
+"""Controllable fake WingsDesk server for desktop QA (no real agents).
 
 Serves "/" with an injected __SESSION_TOKEN__ and /api/overview guarded by
 X-Session-Token like app.py. Control knobs: restart() rotates the token,

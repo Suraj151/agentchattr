@@ -113,8 +113,20 @@
 // Memory: the desktop app's web engine never collected discarded chat DOM on its
 // own (measured ~1 MB kept per chat update, 1.1 GB -> 0.2 GB after one collection).
 // desktop.py exposes window.gc() to this page only; collect once a minute while idle.
+// A full collection blocks the page for 0.1-1 s with a long chat (traced: 984 ms while other
+// jobs loaded the machine), so a keystroke or click that lands in it waits. Collect while the
+// user is away from the window (hidden, or no input for 30 s), and at the latest every
+// 5 minutes as before, so memory stays bounded.
 (function () {
     if (typeof window.gc !== 'function') return;
     var idle = window.requestIdleCallback || function (fn) { return setTimeout(fn, 0); };
-    setInterval(function () { idle(function () { window.gc(); }, { timeout: 10000 }); }, 60000);
+    var lastInput = 0, lastGc = Date.now();
+    ['keydown', 'pointerdown', 'wheel', 'input'].forEach(function (type) {
+        window.addEventListener(type, function () { lastInput = Date.now(); }, { capture: true, passive: true });
+    });
+    setInterval(function () {
+        var now = Date.now();
+        if (!document.hidden && now - lastInput < 30000 && now - lastGc < 300000) return;
+        idle(function () { lastGc = Date.now(); window.gc(); }, { timeout: 10000 });
+    }, 60000);
 })();

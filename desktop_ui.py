@@ -1,4 +1,4 @@
-"""Desktop window, tray and notifications for AgentChattr (pywebview + Qt).
+"""Desktop window, tray and notifications for WingsDesk (pywebview + Qt).
 
 desktop.py (the launcher) owns the server lifecycle and calls:
 
@@ -34,7 +34,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 POLL_SECONDS = 3.0
-TITLE = "AgentChattr"
+TITLE = "WingsDesk"
 _TOKEN = re.compile(r'__SESSION_TOKEN__\s*=\s*"([0-9a-f]{16,128})"')
 _NAME = re.compile(r"[A-Za-z0-9_.-]{1,64}")
 _ALERTS = {"limited": "Usage limit reached", "signin": "Sign-in needed",
@@ -89,6 +89,7 @@ class Agent:
     state: str
     model: str = ""
     model_choice: bool = False
+    account_choice: bool = False
 
     def line(self) -> str:
         model = f" ({self.model})" if self.model else ""
@@ -125,7 +126,8 @@ def parse_overview(payload) -> Snapshot:
         state = state if state in _STATES else "unknown"
         model = str(row.get("model") or "")
         model = model if re.fullmatch(r"[A-Za-z0-9._:\-\[\]]{1,80}", model) else ""
-        agents.append(Agent(name, label, state, model, row.get("model_choice") is True))
+        agents.append(Agent(name, label, state, model, row.get("model_choice") is True,
+                            row.get("account_choice") is True))
     return Snapshot(agents, ok=True)
 
 
@@ -186,23 +188,28 @@ class Notifier:
 
     def __init__(self):
         self.enabled = True
+        self.quiet = False
+        self.target = None
         self._seen: set[tuple[str, str]] = set()
 
     def changes(self, snap: Snapshot) -> list[str]:
         if not snap.ok:
             return []
-        now = {(a.name, "choice" if a.model_choice else a.state) for a in snap.agents
+        now = {(a.name, "account" if a.account_choice else "choice" if a.model_choice else a.state) for a in snap.agents
                if a.state == "approval" or a.state in _ALERTS}
         fresh = now - self._seen
         self._seen = now
-        if not self.enabled:
+        if not self.enabled or self.quiet:
             return []
         by = {a.name: a for a in snap.agents}
         messages = []
         for name, kind in sorted(fresh):
+            self.target = name
             label = by[name].label
             if kind in _ALERTS:
                 messages.append(f"{label} · {_ALERTS[kind]}. Check the terminal.")
+            elif kind == "account":
+                messages.append(f"{label} needs an account choice. Open Agents to review.")
             elif kind == "choice":
                 messages.append(f"{label} needs a model choice. Open its terminal.")
             else:
@@ -225,7 +232,7 @@ def window_title(snap: Snapshot) -> str:
 
 def quit_message(snap: Snapshot, owns_server: bool = False) -> str:
     active = snap.active if snap.ok else []
-    parts = ["Quit AgentChattr?"]
+    parts = ["Quit WingsDesk?"]
     if active:
         parts.append("Still active: " + ", ".join(a.line() for a in active) + ".")
     if owns_server:
@@ -257,6 +264,18 @@ class DesktopApi:
                 "agents": [{"name": a.name, "label": a.label, "state": a.state, "model": a.model}
                            for a in snap.agents]}
 
+    def open_in_editor(self, name, path, line=1):
+        if not self._trusted() or getattr(getattr(self._ui, "room_server", None), "guest", False):
+            return "unavailable"
+        from desktop_editor import open_in_editor
+        return open_in_editor(self._ui, name, path, line)
+
+    def review_account(self, name):
+        if not isinstance(name, str) or not _NAME.fullmatch(name):
+            return "unavailable"
+        from claude_account import review
+        return review(self._ui, name, self._trusted)
+
     def request_compact(self, name):
         return self._terminal_action(name, False)
 
@@ -286,6 +305,10 @@ class DesktopApi:
                 return "legacy"
             nonce = ticket.read_text("ascii")
             future = Future()
+            target = None
+            if permissions and row["base"] == "codex":
+                from codex_live_permissions import full_target, confirm_full
+                target = full_target(name)
             signal = bridge.permissions if permissions else bridge.compact
             signal.emit(name, token, future)
             choice = future.result(timeout=90)
@@ -294,6 +317,15 @@ class DesktopApi:
             if permissions and not isinstance(choice, str):
                 return "unavailable"
             result = submit(self._ui, name, token, ticket, nonce, choice if permissions else None)
+            if permissions and target and choice == "full" and result == "confirm":
+                def still_current():
+                    current = live_instances(self._ui.data_dir).get(name, {})
+                    return (self._trusted() and current.get("token") == token and current.get("base") == "codex"
+                            and not ticket.is_symlink() and ticket.read_text("ascii") == nonce
+                            and not ticket.with_suffix(".switch").exists()
+                            and not ticket.with_suffix(".stop").exists()
+                            and full_target(name) == target)
+                result = confirm_full(target, still_current)
             if permissions and result in ("sent", "confirm", "unconfirmed"):
                 return {"status": result, "mode": choice}
             return result
@@ -371,7 +403,7 @@ class _Tray:
             return
         self._tray = QtWidgets.QSystemTrayIcon(QtGui.QIcon(str(self._icon_path)))
         menu = QtWidgets.QMenu()
-        menu.addAction("Show AgentChattr", self._ui.show)
+        menu.addAction("Show WingsDesk", self._ui.show)
         self._agents_sep = menu.addSeparator()
         self._agent_actions = []
         menu.addSeparator()
@@ -379,13 +411,43 @@ class _Tray:
         self._notify.setCheckable(True)
         self._notify.setChecked(self._ui.notifier.enabled)
         self._notify.toggled.connect(lambda on: setattr(self._ui.notifier, "enabled", on))
-        menu.addAction("Quit AgentChattr…", self._ui.confirm_quit)
+        menu.addAction("Quit WingsDesk…", self._ui.confirm_quit)
         self._menu = menu
         self._tray.setContextMenu(menu)
         self._tray.activated.connect(self._activated)
-        self._tray.messageClicked.connect(self._ui.show)
+        self._account_notice = False
+        self._notice_target = None
+        self._tray.messageClicked.connect(self._clicked)
         self._tray.setToolTip(TITLE)
         self._tray.show()
+
+    def _clicked(self):
+        self._ui.show()
+        if self._account_notice:
+            self._account_notice = False
+            from desktop_accounts import show_accounts
+            show_accounts(self._ui.window.native)
+        elif self._notice_target:
+            name, self._notice_target = self._notice_target, None
+            if not any(a.name == name for a in self._ui.snapshot.agents):
+                return
+            url = urllib.parse.urlsplit(self._ui.server_url)
+            server = json.dumps(f"{url.scheme}://{url.netloc}")
+            self._ui.window.native.webview.page().runJavaScript(
+                f"if (location.origin === {server} && location.pathname === '/' && "
+                f"!document.querySelector('dialog[open]')) window.AgentsPanel?.focus({json.dumps(name)})")
+
+    def login_notice(self, text):
+        def apply():
+            if self._ui.quitting or not self._ui.notifier.enabled or self._ui.notifier.quiet:
+                return
+            if self._tray and self._tray.supportsMessages():
+                self._notice_target = None
+                self._account_notice = True
+                self._tray.showMessage(TITLE, text, self.QtWidgets.QSystemTrayIcon.Information, 8000)
+            else:
+                self.QtWidgets.QMessageBox.information(self._ui.window.native, "Accounts", text)
+        self._run(apply)
 
     def sync_notifications(self, on):
         """Keep the tray checkbox in step when Settings changes the same switch."""
@@ -399,6 +461,7 @@ class _Tray:
             self._ui.show()
 
     def update(self, snap: Snapshot, messages: list[str]):
+        target = self._ui.notifier.target
         def apply():
             if not self._tray:
                 return
@@ -419,7 +482,11 @@ class _Tray:
                 act.deleteLater()
             for act, text in zip(self._agent_actions, lines):
                 act.setText(text)
+            if self._ui.notifier.quiet or not self._ui.notifier.enabled:
+                return
             for text in messages:
+                self._notice_target = target
+                self._account_notice = False
                 self._tray.showMessage(TITLE, text, self.QtWidgets.QSystemTrayIcon.Information, 8000)
         self._run(apply)
 
@@ -444,7 +511,7 @@ class DesktopUi:
         self.owns_server = False  # desktop.py sets True when it started the server
         self.tray = None
         self._tray_factory = tray_factory or _Tray
-        self._icon = icon_path or Path(__file__).parent / "static" / "logo.png"
+        self._icon = icon_path or Path(__file__).parent / "static" / "wingsdesk.png"
         self._stop = threading.Event()
         self._asking = threading.Event()
         self._thread: threading.Thread | None = None
@@ -462,6 +529,16 @@ class DesktopUi:
             self.tray = None  # No tray: closing the window then quits normally.
         self._thread = threading.Thread(target=self._poll, name="desktop-poll", daemon=True)
         self._thread.start()
+        if self.tray and hasattr(self, "room_server") and not getattr(self.room_server, "guest", False):
+            threading.Thread(target=self._watch_accounts, name="desktop-accounts", daemon=True).start()
+
+    def _watch_accounts(self):
+        from desktop_accounts import LoginWatch, change_message
+        watch = LoginWatch()
+        while not self._stop.wait(5):
+            changes = watch.check()
+            if changes and self.notifier.enabled and not self._stop.is_set():
+                self.tray.login_notice("\n".join(change_message(*pair) for pair in changes))
 
     def show(self):
         try:

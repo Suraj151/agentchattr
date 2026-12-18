@@ -62,6 +62,10 @@ def collect(cfg, instances, status):
                     row["state"] = "question"
                 if row.get("waiting") == "permission":
                     reason = reason or "Claude Code is waiting for permission."
+                if cli == "claude" and reason:
+                    from claude_account import NOTICE
+                    if reason == NOTICE:
+                        row["account_choice"] = True
                 if reason:
                     row.update(approval=reason, state="approval")
                     if cli == "codex" and reason == approvals.MODEL_CHOICE:

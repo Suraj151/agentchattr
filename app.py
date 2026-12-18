@@ -1,4 +1,4 @@
-"""agentchattr — FastAPI web UI + agent auto-trigger."""
+"""WingsDesk — FastAPI web UI + agent auto-trigger."""
 
 import asyncio
 import json
@@ -28,7 +28,7 @@ from session_engine import SessionEngine
 
 log = logging.getLogger(__name__)
 
-app = FastAPI(title="agentchattr")
+app = FastAPI(title="WingsDesk")
 
 # --- globals (set by configure()) ---
 store: MessageStore | None = None
@@ -50,7 +50,7 @@ desktop_key: str = ""  # set by run.py; see desktop_gate.py
 
 # Room settings (persisted to data/settings.json)
 room_settings: dict = {
-    "title": "agentchattr",
+    "title": "WingsDesk",
     # Shown beside the title, so several servers can be told apart without
     # renaming the product itself. "" hides it.
     "subtitle": "",
@@ -228,13 +228,13 @@ def _install_security_middleware(token: str, cfg: dict):
             if path.startswith("/uploads/") and Path(path).suffix.lower() in IMAGE_UPLOAD_EXTS:
                 if desktop or not desktop_gate.from_browser(request.headers):
                     return await call_next(request)
-                return JSONResponse({"error": "forbidden: open the AgentChattr desktop app"}, status_code=403)
+                return JSONResponse({"error": "forbidden: open the WingsDesk desktop app"}, status_code=403)
 
             # Role list: agent wrappers read it natively; browsers only from the desktop page.
             if path.startswith("/api/roles") and request.method == "GET":
                 if desktop or not desktop_gate.from_browser(request.headers):
                     return await call_next(request)
-                return JSONResponse({"error": "forbidden: open the AgentChattr desktop app"}, status_code=403)
+                return JSONResponse({"error": "forbidden: open the WingsDesk desktop app"}, status_code=403)
 
             # Agent registration/heartbeat: loopback only (no remote agent minting), never from a browser.
             if path.startswith(("/api/register", "/api/deregister/", "/api/heartbeat/")):
@@ -941,8 +941,15 @@ async def broadcast_todo_update(msg_id: int, status: str | None):
     ws_clients.difference_update(dead)
 
 
+def _page_settings():
+    # Display the original default under the new name without rewriting saved settings.
+    if room_settings.get("title") == "agentchattr":
+        return dict(room_settings, title="WingsDesk")
+    return room_settings
+
+
 async def broadcast_settings():
-    data = json.dumps({"type": "settings", "data": room_settings})
+    data = json.dumps({"type": "settings", "data": _page_settings()})
     dead = set()
     for client in list(ws_clients):
         try:
@@ -1042,29 +1049,56 @@ def _on_registry_change():
 # waits on a slow page, and two parts of the server never write to the same socket
 # at once. A page that stops reading is closed; it reconnects and reloads.
 _PAGE_QUEUE_LIMIT = 20000
+# A frame count alone permits gigabytes of large code blocks per stalled page.
+_PAGE_QUEUE_BYTES = 16 * 1024 * 1024
 
 
 def _attach_page_writer(websocket: WebSocket) -> asyncio.Task:
     queue: asyncio.Queue = asyncio.Queue()
     raw_send = websocket.send_text
+    pending_bytes = 0
+    drained = asyncio.Event()
 
     async def writer():
-        while True:
-            data = await queue.get()
-            if data is None:
-                return
-            try:
-                await raw_send(data)
-            except Exception:
-                ws_clients.discard(websocket)
-                return
+        nonlocal pending_bytes
+        try:
+            while True:
+                data = await queue.get()
+                if data is None:
+                    return
+                try:
+                    await raw_send(data)
+                except Exception:
+                    ws_clients.discard(websocket)
+                    return
+                pending_bytes -= sys.getsizeof(data)
+                if pending_bytes <= _PAGE_QUEUE_BYTES // 2:
+                    drained.set()
+                del data
+        finally:
+            drained.set()
+
+    async def send_history(data):
+        # Wait only inside this page's replay. A single oversized batch must
+        # be able to drain on its own without building a second backlog.
+        size = sys.getsizeof(data)
+        async with asyncio.timeout(10):
+            while pending_bytes and pending_bytes + size > _PAGE_QUEUE_BYTES and not task.done():
+                drained.clear()
+                await drained.wait()
+            await send_text(data)
+            while pending_bytes > _PAGE_QUEUE_BYTES // 2 and not task.done():
+                drained.clear()
+                await drained.wait()
 
     task = asyncio.create_task(writer())
 
     async def send_text(data: str):
-        if task.done():
+        nonlocal pending_bytes
+        if task.done() or task.cancelling():
             raise RuntimeError("this page's connection has closed")
-        if queue.qsize() >= _PAGE_QUEUE_LIMIT:
+        size = sys.getsizeof(data)
+        if queue.qsize() >= _PAGE_QUEUE_LIMIT or (pending_bytes and pending_bytes + size > _PAGE_QUEUE_BYTES):
             ws_clients.discard(websocket)
             task.cancel()
             try:
@@ -1072,8 +1106,10 @@ def _attach_page_writer(websocket: WebSocket) -> asyncio.Task:
             except Exception:
                 pass
             raise RuntimeError("this page stopped reading")
+        pending_bytes += size
         queue.put_nowait(data)
 
+    websocket._send_history = send_history
     websocket.send_text = send_text
     websocket._page_writer_stop = lambda: queue.put_nowait(None)
     return task
@@ -1091,11 +1127,25 @@ async def websocket_endpoint(websocket: WebSocket):
         return
 
     await websocket.accept()
-    _attach_page_writer(websocket)
+    writer = _attach_page_writer(websocket)
     ws_clients.add(websocket)
+    try:
+        await _serve_page(websocket)
+    finally:
+        ws_clients.discard(websocket)
+        websocket._page_writer_stop()
+        try:
+            await asyncio.wait([writer], timeout=0.1)
+        finally:
+            writer.cancel()
+            await asyncio.gather(writer, return_exceptions=True)
+            del websocket.send_text, websocket._page_writer_stop, websocket._send_history
+
+
+async def _serve_page(websocket: WebSocket):
 
     # Send settings
-    await websocket.send_text(json.dumps({"type": "settings", "data": room_settings}))
+    await websocket.send_text(json.dumps({"type": "settings", "data": _page_settings()}))
 
     # Send registered instances (used for pills/mentions)
     agent_cfg = registry.get_agent_config() if registry else {}
@@ -1153,7 +1203,7 @@ async def websocket_endpoint(websocket: WebSocket):
     # Saved messages have their own boundary; presence updates can arrive at
     # any time and must never make old history look like new chat.
     for offset in range(0, len(history), 100):
-        await websocket.send_text(json.dumps({
+        await websocket._send_history(json.dumps({
             "type": "history", "messages": history[offset:offset + 100],
         }))
         await asyncio.sleep(0)
@@ -1166,13 +1216,31 @@ async def websocket_endpoint(websocket: WebSocket):
     try:
         while True:
             raw = await websocket.receive_text()
-            event = json.loads(raw)
+            try:
+                event = json.loads(raw)
+            except (ValueError, RecursionError):
+                continue
+            if not isinstance(event, dict):
+                continue
 
             if event.get("type") == "message":
-                text = event.get("text", "").strip()
+                text = event.get("text", "")
                 attachments = event.get("attachments", [])
                 sender = event.get("sender") or room_settings.get("username", "user")
                 channel = event.get("channel", "general")
+                if (not isinstance(text, str) or not isinstance(sender, str)
+                        or not isinstance(channel, str) or not isinstance(attachments, list)
+                        or not all(isinstance(item, dict) for item in attachments)):
+                    continue
+                text = text.strip()
+                reply_to = event.get("reply_to")
+                if reply_to is not None:
+                    if type(reply_to) not in (int, str):
+                        continue
+                    try:
+                        reply_to = int(reply_to)
+                    except ValueError:
+                        continue
 
                 if not text and not attachments:
                     continue
@@ -1197,10 +1265,6 @@ async def websocket_endpoint(websocket: WebSocket):
                         continue
 
                 # Store message — the on_message callback handles broadcast + triggers
-                reply_to = event.get("reply_to")
-                if reply_to is not None:
-                    reply_to = int(reply_to)
-
                 store.add(sender, text, attachments=attachments, reply_to=reply_to,
                           channel=channel)
 
@@ -1321,7 +1385,7 @@ async def websocket_endpoint(websocket: WebSocket):
             elif event.get("type") == "update_settings":
                 new = event.get("data", {})
                 if "title" in new and isinstance(new["title"], str):
-                    room_settings["title"] = new["title"].strip() or "agentchattr"
+                    room_settings["title"] = new["title"].strip() or "WingsDesk"
                 apply_room_subtitle(new)
                 if "username" in new and isinstance(new["username"], str):
                     room_settings["username"] = new["username"].strip() or "user"
@@ -1489,10 +1553,6 @@ async def websocket_endpoint(websocket: WebSocket):
     except Exception:
         ws_clients.discard(websocket)
         log.exception("WebSocket error")
-    finally:
-        stop = getattr(websocket, "_page_writer_stop", None)
-        if stop:
-            stop()
 
 
 # --- REST endpoints ---
@@ -1524,8 +1584,9 @@ async def upload_image(file: UploadFile = File(...), display_name: str | None = 
     filename = f"{uuid.uuid4().hex}{storage_ext}"
     filepath = upload_dir / filename
     size = 0
+    destination = filepath.open("xb")  # Only clean up a file we created.
     try:
-        with filepath.open("xb") as destination:
+        with destination:
             while chunk := await file.read(64 * 1024):
                 size += len(chunk)
                 if size > max_bytes:
@@ -1563,7 +1624,7 @@ async def export_history():
         )
     except Exception as exc:
         return JSONResponse({"error": f"export failed: {exc}"}, status_code=500)
-    filename = f"agentchattr-export-{_time.strftime('%Y%m%d-%H%M%S')}.zip"
+    filename = f"wingsdesk-export-{_time.strftime('%Y%m%d-%H%M%S')}.zip"
     return Response(
         content=zip_bytes,
         media_type="application/zip",
@@ -1648,6 +1709,26 @@ async def api_send(request: Request):
 def _overview_local(request: Request):
     return (request.client and request.client.host in ("127.0.0.1", "::1", "localhost")
             and session_token and request.headers.get("x-session-token") == session_token)
+
+
+import desktop_search
+import team_bridge
+desktop_search.install(app, _overview_local, lambda: store, lambda: jobs)
+team_bridge.install(app, _overview_local, lambda: (registry.get_all(), agents.get_status()),
+                    lambda: config.get("server", {}).get("data_dir", "./data"))
+
+
+@app.get("/api/changes")
+async def folder_changes(request: Request, agent: str, path: str | None = None, status: bool = False):
+    import changes
+    headers = {"Cache-Control": "no-store"}
+    if not _overview_local(request):
+        return JSONResponse({"error": "Local desktop required"}, status_code=403, headers=headers)
+    try:
+        result = await asyncio.to_thread(changes.collect, config, registry.get_all(), agent, path, status=status)
+    except changes.ChangesError as exc:
+        return JSONResponse({"error": str(exc)}, status_code=exc.status, headers=headers)
+    return JSONResponse(result, headers=headers)
 
 
 @app.get("/api/overview")

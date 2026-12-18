@@ -1,4 +1,4 @@
-"""AgentChattr desktop. Native chat window and local MCP services."""
+"""WingsDesk desktop. Native chat window and local MCP services."""
 from __future__ import annotations
 
 import argparse
@@ -103,7 +103,7 @@ def is_chat(port, data=None, *, expected_tag=None):
         if data is not None and tag:
             expected = hashlib.sha256(token[1] + os.path.normcase(str(data)).encode()).hexdigest()
             if expected != tag:
-                raise Conflict(f"Another AgentChattr room is using port {port}. "
+                raise Conflict(f"Another WingsDesk room is using port {port}. "
                                "Use Running Room opens that chat without changing it. "
                                "Start Separately opens this installation on other ports. "
                                "Separate rooms use terminal approvals. The two histories stay separate.", tag)
@@ -252,7 +252,7 @@ def launch(server, *, services=False):
                 directory.mkdir(mode=0o700, exist_ok=True)
             # Install native request headers before navigating to the chat.
             def blank_window(title, url, **kwargs):
-                return webview.create_window(title, html="<p>Opening AgentChattr…</p>", **kwargs)
+                return webview.create_window(title, html="<p>Opening WingsDesk…</p>", **kwargs)
 
             ui = desktop_ui.build(blank_window, server.url, server.data)
             ui.owns_server = server.child is not None
@@ -266,7 +266,7 @@ def launch(server, *, services=False):
                 instance.listen(ui.show)
 
             webview.start(ready, gui="qt", private_mode=False,
-                          storage_path=str(directory / "webview"), icon=str(ROOT / "static/logo.png"))
+                          storage_path=str(directory / "webview"), icon=str(ROOT / "static/wingsdesk.png"))
 
 
 def normalize_room_env():
@@ -294,7 +294,7 @@ def ensure_tools(desktop_tools, run=subprocess.run, required=None) -> None:
     missing = [name for name in required if name not in found]
     if status or missing:
         raise StartupError("Required tools are not ready: " + (", ".join(missing) or "setup was cancelled") +
-                           ". Reopen AgentChattr to retry setup, or run install_desktop.py again.")
+                           ". Reopen WingsDesk to retry setup, or run install_desktop.py again.")
 
 
 def main():
@@ -318,12 +318,16 @@ def main():
             import webview
             import desktop_ui, desktop_actions, desktop_agents
             from qtpy import QtWebEngineWidgets
-            print("AgentChattr desktop dependencies and configuration OK")
+            print("WingsDesk desktop dependencies and configuration OK")
         else:
+            if sys.platform.startswith("linux"):
+                from install_desktop import refresh_linux_shortcut
+                with contextlib.suppress(OSError, ValueError, UnicodeError):
+                    refresh_linux_shortcut("WingsDesk", ROOT / "static/wingsdesk.png")
             launch(server, services=args.user_services)
         return 0
     except Exception as exc:
-        message = f"AgentChattr could not start.\n\n{exc}"
+        message = f"WingsDesk could not start.\n\n{exc}"
         if isinstance(exc, ImportError):
             message += "\n\nA desktop package is missing. Run install_desktop.py again to repair it."
         if sys.stderr:
@@ -334,7 +338,7 @@ def main():
                 app = QApplication.instance() or QApplication([])
                 from desktop_ui import widen_dialogs
                 widen_dialogs(app)
-                QMessageBox.critical(None, "AgentChattr", message)
+                QMessageBox.critical(None, "WingsDesk", message)
         return 1
 
 

@@ -61,7 +61,7 @@ def main():
                     if server.poll() is not None:
                         raise RuntimeError("server exited")
                     time.sleep(.2)
-            proc = subprocess.Popen([chrome, "--headless", "--remote-debugging-port=0", f"--user-data-dir={profile}",
+            proc = subprocess.Popen([chrome, "--headless", "--mute-audio", "--remote-debugging-port=0", f"--user-data-dir={profile}",
                                      "--no-first-run", "about:blank"], stderr=subprocess.DEVNULL)
             port_file = Path(profile) / "DevToolsActivePort"
             for _ in range(100):

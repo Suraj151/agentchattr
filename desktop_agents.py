@@ -43,7 +43,7 @@ def plan(provider, data_dir, server_url):
     server = config.get("server", {})
     if (ROOT / server.get("data_dir", "./data")).resolve() != data_dir or \
             urlsplit(server_url).port != server.get("port", 8300):
-        raise ValueError("Room settings changed. Restart AgentChattr Desktop first.")
+        raise ValueError("Room settings changed. Restart WingsDesk first.")
     folder = (ROOT / cfg.get("cwd", ".")).resolve()
     if not folder.is_dir():
         raise ValueError(f"Agent folder does not exist.\n{folder}")
@@ -184,6 +184,10 @@ def terminal(provider, project=None, additional=(), session=None):
     for option, env in CLI_OVERRIDE_FLAGS:
         if os.environ.get(env):
             cmd.extend((option, os.environ[env]))
+    if os.environ.get("AGENTCHATTR_WORKSPACE"):
+        preserved = [key + "=" + os.environ[key] for key in ("AGENTCHATTR_WORKSPACE", "TMUX_TMPDIR")
+                     if os.environ.get(key)]
+        cmd = ["env", "-u", "TMUX", "-u", "TMUX_PANE", *preserved, *cmd]
     if sys.platform == "darwin":
         applescript = ('on run argv\n'
                        'tell application "Terminal"\n'
@@ -326,6 +330,21 @@ def add_stop_menu(menu, ui):
         switching = QtCore.Signal(str, str)
         compact = QtCore.Signal(str, str, object)
         permissions = QtCore.Signal(str, str, object)
+        account = QtCore.Signal(str, object, object)
+
+        @QtCore.Slot(str, object, object)
+        def review_account(self, name, choice, future):
+            from claude_account import confirm
+            if getattr(self, "busy", False) or ui.quitting:
+                future.set_result(False)
+                return
+            self.busy = True
+            try:
+                future.set_result(confirm(ui.window.native, name, choice))
+            finally:
+                if not future.done():
+                    future.set_result(False)
+                self.busy = False
 
         @QtCore.Slot(str, str, object)
         def choose_permissions(self, name, expected, future):
@@ -420,6 +439,7 @@ def add_stop_menu(menu, ui):
     bridge.switching.connect(bridge.switch)
     bridge.compact.connect(bridge.confirm_compact)
     bridge.permissions.connect(bridge.choose_permissions)
+    bridge.account.connect(bridge.review_account)
     ui.stop_bridge = bridge
     submenu = menu.addMenu("Stop agent")
     def refresh():
@@ -447,7 +467,7 @@ def add_agents(menu, ui):
         box.setText("Let agents read and post in this chat without asking each time?")
         box.setInformativeText(
             "Without this, every chat reply from an agent is an approval request. It covers only "
-            "AgentChattr's own six chat tools in the dedicated room. Other permissions follow your agent settings. "
+            "WingsDesk's own six chat tools in the dedicated room. Other permissions follow your agent settings. "
             "Change it later with desktop_setup.py --chat-access on|off.")
         allow = box.addButton("Allow chat tools", QtWidgets.QMessageBox.ButtonRole.AcceptRole)
         box.addButton("Keep asking", QtWidgets.QMessageBox.ButtonRole.RejectRole)

@@ -1,6 +1,6 @@
 """Desktop-only access to the chat UI.
 
-The chat server serves its web app only to the AgentChattr desktop app. At every
+The chat server serves its web app only to the WingsDesk desktop app. At every
 start the server writes a fresh random key to a private per-port file in the
 user's state directory; the desktop app reads it and sends it on ``GET /`` as
 ``X-AgentChattr-Desktop``. Ordinary browser tabs, which cannot read the file,
@@ -26,7 +26,7 @@ COOKIE = "agentchattr_desktop"
 NOTICE_HTML = """<!doctype html>
 <html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>AgentChattr</title>
+<title>WingsDesk</title>
 <style>
   :root { color-scheme: dark light; }
   body { margin: 0; min-height: 100vh; display: grid; place-items: center;
@@ -38,9 +38,9 @@ NOTICE_HTML = """<!doctype html>
   @media (prefers-color-scheme: light) { body { background: #f6f5fa; color: #1d1b26; } p { color: #555064; } }
 </style></head>
 <body><main>
-<h1>Open the AgentChattr desktop app</h1>
-<p>This chat room is available only in the AgentChattr desktop app.</p>
-<p>Start <strong>AgentChattr Desktop</strong> from your applications menu or desktop shortcut.</p>
+<h1>Open the WingsDesk desktop app</h1>
+<p>This chat room is available only in the WingsDesk desktop app.</p>
+<p>Start <strong>WingsDesk</strong> from your applications menu or desktop shortcut.</p>
 </main></body></html>
 """
 

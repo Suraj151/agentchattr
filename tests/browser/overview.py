@@ -132,7 +132,7 @@ class Fixture(SimpleHTTPRequestHandler):
                 agent.update(state="approval", model_choice=True, approval="Choose a model in the Codex terminal.")
             agents = [agent]
             if self.claude.is_set():
-                agents.append(dict(name="claude",provider="claude",state="approval",approval="Claude test approval"))
+                agents.append(dict(name="claude",provider="claude",state="approval",account_choice=True,approval="Claude test approval"))
             body = json.dumps({"agents": agents}).encode()
             mime = "application/json"
         elif path.startswith("/api/"):
@@ -280,7 +280,7 @@ def exercise(ws, url):
             raise AssertionError("Fixture did not finish loading")
         # Replay the shipped script in a fresh frame without waiting a minute.
         assert evaluate("typeof window.gc === 'undefined'")
-        assert evaluate("Array.from(document.scripts).some(s => s.src.endsWith('/static/desktop.js?v=3'))")
+        assert evaluate("Array.from(document.scripts).some(s => s.src.endsWith('/static/desktop.js?v=4'))")
         script = json.dumps((STATIC / "desktop.js").read_text(encoding="utf8"))
         assert evaluate("""(() => {
             const results = [];
@@ -350,7 +350,7 @@ def exercise(ws, url):
         wait_for("window.switchTarget === 'codex'")
         evaluate("document.querySelector('#overview-list summary').click()")
         text = evaluate("document.querySelector('#agent-overview').innerText")
-        for expected in ("Codex", "gpt-6", "Probe", "Week used", "40%", "Context used", "10%", "read-only"):
+        for expected in ("Default permissions for new sessions", "Codex", "gpt-6", "Probe", "Week used", "40%", "Context used", "10%", "read-only"):
             assert expected.lower() in text.lower(), (width, expected, text)
         bounds = evaluate("""(() => {
             const d = document.querySelector('#agent-overview');
@@ -489,6 +489,7 @@ def exercise(ws, url):
                 d.scrollWidth <= d.clientWidth;
         })()"""), f"Prompt overflows at {width}px"
         Fixture.rotated.set()
+        evaluate("window.pywebview={api:{review_account:async name=>{window.reviewTarget=name;return 'cancelled'}}}")
         Fixture.claude.set()
         wait_for("document.querySelector('#approvals-toggle').textContent === 'Approvals (2)'")
         evaluate("document.querySelector('#overview-close').click()")
@@ -497,6 +498,10 @@ def exercise(ws, url):
         assert not evaluate("document.querySelector('#agent-overview').open")
         evaluate("document.querySelector('#overview-toggle').click()")
         wait_for("document.querySelector('#overview-list .ov-alert')?.textContent.includes('Claude test approval')")
+        evaluate("document.querySelector('#overview-list .ov-account-review').click()")
+        wait_for("window.reviewTarget === 'claude' && document.querySelector('#overview-list').innerText.includes('Left in terminal')")
+        assert evaluate("!!document.querySelector('#ov-terminal-list .ov-account-review')")
+        evaluate("delete window.pywebview")
         # Only the selected agent's card is rendered: the header opens on the agent needing attention (Claude);
         # pick the agent with settings to keep its dropdown focused while readings change.
         assert evaluate("document.querySelectorAll('#overview-list .ov-agent').length") == 1
@@ -524,7 +529,7 @@ def main():
         raise SystemExit("Install Chrome or Chromium to run this smoke test")
     with ThreadingHTTPServer(("127.0.0.1", 0), Fixture) as server, tempfile.TemporaryDirectory() as profile:
         threading.Thread(target=server.serve_forever, daemon=True).start()
-        proc = subprocess.Popen([chrome, "--headless", "--remote-debugging-port=0",
+        proc = subprocess.Popen([chrome, "--headless", "--mute-audio", "--remote-debugging-port=0",
                                  f"--user-data-dir={profile}", "--disable-background-networking",
                                  "--no-first-run", "about:blank"], stderr=subprocess.DEVNULL)
         try:

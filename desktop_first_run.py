@@ -41,7 +41,7 @@ APPROVAL_TEXT = (
     "desktop_setup.py --uninstall.")
 
 CHAT_ACCESS_TEXT = ("Let agents read and post in this chat without asking each time "
-                    "(only AgentChattr's own six chat tools; every other action still asks)")
+                    "(only WingsDesk's own six chat tools; every other action still asks)")
 
 
 def offer_approvals(no_launch=False):
@@ -94,7 +94,7 @@ def main():
             super().reject()
 
     dialog = Setup()
-    dialog.setWindowTitle("AgentChattr Desktop")
+    dialog.setWindowTitle("WingsDesk")
     # Room for the longest setup text (approvals) without wrapping into a cramped window.
     dialog.setMinimumSize(560, 420)
     screen = app.primaryScreen().availableGeometry() if app.primaryScreen() else None

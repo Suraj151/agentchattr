@@ -168,7 +168,7 @@ def _replace_private(path, text):
 
 
 def set_chat_access(allowed):
-    """Turn the six AgentChattr chat tools' prompt-free access on or off for an existing setup.
+    """Turn the six WingsDesk chat tools' prompt-free access on or off for an existing setup.
 
     Only the owner runs this (terminal or the setup window). It changes nothing else in the marker;
     agents pick it up when they next start. Returns False when desktop approvals are not set up."""
@@ -239,7 +239,7 @@ def main():
     group.add_argument("--check", action="store_true")
     group.add_argument("--uninstall", action="store_true")
     group.add_argument("--chat-access", choices=("on", "off"),
-                       help="let agents use the six AgentChattr chat tools without a prompt")
+                       help="let agents use the six WingsDesk chat tools without a prompt")
     args = parser.parse_args()
     os.umask(0o077)
     if args.check:
@@ -286,9 +286,9 @@ def main():
         print("Keeping terminal approvals.")
         return
     print("Optional chat access lets agents read, send messages including attachments, claim names, join and list people and channels without a prompt.")
-    chat_access = input("Allow those six AgentChattr tools for both agents in this room? [y/N] ").strip().lower() == "y"
+    chat_access = input("Allow those six WingsDesk tools for both agents in this room? [y/N] ").strip().lower() == "y"
     enable(chat_access)
-    print("Start AgentChattr, trust the room hooks in your CLIs, then select Agents → Owner approvals → Pair.")
+    print("Start WingsDesk, trust the room hooks in your CLIs, then select Agents → Owner approvals → Pair.")
 
 
 if __name__ == "__main__":

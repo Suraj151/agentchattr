@@ -68,7 +68,7 @@ class UpdateTests(unittest.TestCase):
         (self.root / ".git").mkdir()
         for system, expected in [("Windows", "git pull --ff-only"), ("Linux", "sh macos-linux/update.sh")]:
             with patch.object(updates.platform, "system", return_value=system), patch.object(
-                    updates, "_git", side_effect=["dev", "a"*40, "git@github.com:Suraj151/agentchattr.git"]):
+                    updates, "_git", side_effect=["dev", "a"*40, "git@github.com:Suraj151/wingsdesk.git"]):
                 data = updates.check()
                 self.assertEqual(data["install"], "git")
                 self.assertIn(expected, " ".join(data["steps"]))

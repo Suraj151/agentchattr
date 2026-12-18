@@ -25,7 +25,7 @@ def choose(conflict):
     from desktop_ui import widen_dialogs
     widen_dialogs(_app)
     box = QtWidgets.QMessageBox()
-    box.setWindowTitle("AgentChattr Desktop")
+    box.setWindowTitle("WingsDesk")
     box.setText("Choose a room")
     box.setInformativeText(str(conflict))
     role = box.ButtonRole
@@ -48,7 +48,7 @@ def recover(server, conflict, ask=choose):
     if action == "reuse" and conflict.tag:
         # Confirm the same room is still there after the user decides.
         if not desktop.is_chat(server.port, expected_tag=conflict.tag):
-            raise desktop.StartupError("The running room changed. Reopen AgentChattr to choose again.")
+            raise desktop.StartupError("The running room changed. Reopen WingsDesk to choose again.")
         server.guest = True
         return True
     if action == "retry" or (action == "separate" and conflict.separate):
@@ -107,7 +107,7 @@ def control(server, restart):
             server.start()
         return
     if not server.service_pid or managed_pid(server.port) != server.service_pid:
-        raise desktop.StartupError("Server ownership changed. Reopen AgentChattr before trying again.")
+        raise desktop.StartupError("Server ownership changed. Reopen WingsDesk before trying again.")
     subprocess.run(["systemctl", "--user", "restart" if restart else "stop", UNIT],
                    check=True, timeout=30, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     if restart:
@@ -118,7 +118,7 @@ def control(server, restart):
                     server.service_pid = pid
                     return
             time.sleep(0.15)
-        raise desktop.StartupError("The service restarted but chat or MCP is unavailable. Reopen AgentChattr.")
+        raise desktop.StartupError("The service restarted but chat or MCP is unavailable. Reopen WingsDesk.")
 
 
 def add_controls(menu, ui):
@@ -144,7 +144,7 @@ def add_controls(menu, ui):
             ui.server_busy = False
             sub.setEnabled(True)
             if error:
-                QtWidgets.QMessageBox.warning(parent, "AgentChattr server", error)
+                QtWidgets.QMessageBox.warning(parent, "WingsDesk server", error)
             elif restart:
                 parent.webview.reload()
             else:

@@ -1,4 +1,4 @@
-"""Optional owner panel. Start interactively, beside AgentChattr, on loopback."""
+"""Optional owner panel. Start interactively, beside WingsDesk, on loopback."""
 import asyncio
 import logging
 import hmac
@@ -62,7 +62,7 @@ def create_panel(code, timeout=300, key=None, *, authenticate=None):
             return Response(status_code=403)
         if (app_proof is not None and request.url.path not in ("/request", "/ready") and
                 not secrets.compare_digest(request.headers.get("x-agentchattr-owner-app", "").encode(), app_proof)):
-            return Response("Open the AgentChattr desktop app.", status_code=403,
+            return Response("Open the WingsDesk desktop app.", status_code=403,
                             media_type="text/plain", headers={"Cache-Control":"no-store"})
         if request.method == "POST":
             if request.headers.get("content-type") != "application/json":
@@ -261,7 +261,7 @@ if __name__ == "__main__":
     import uvicorn
     desktop = sys.argv[1:] == ["--desktop"]
     if not desktop:
-        sys.exit("Open the AgentChattr desktop app. Browser code pairing has been retired.")
+        sys.exit("Open the WingsDesk desktop app. Browser code pairing has been retired.")
     from claude_permission_hook import KEY
     import socket
     import errno

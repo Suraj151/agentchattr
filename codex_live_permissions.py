@@ -23,7 +23,7 @@ def choose(parent, name):
         "Workspace edits and commands. Ask for network or outside access.",
         "Codex decides when to ask about potentially unsafe actions.",
         "Can edit files outside the workspace and use the network without approval.\n"
-        "Only use with trusted inputs. Confirm the warning in the Codex terminal.",
+        "Only use with trusted inputs.",
         "Ask before editing files or accessing the network.",
     )):
         button = QtWidgets.QRadioButton(MODES[mode])
@@ -33,16 +33,101 @@ def choose(parent, name):
         label = QtWidgets.QLabel(detail)
         label.setIndent(24)
         layout.addWidget(label)
+    warning = QtWidgets.QLabel(
+        f"Allow @{name} to edit any accessible file and run commands with network access "
+        "without asking? This includes tasks triggered by chat messages. Data may be lost or disclosed.")
+    warning.setWordWrap(True)
+    acknowledge = QtWidgets.QCheckBox(f"I accept these risks for @{name} in this session only")
+    for widget in (warning, acknowledge):
+        widget.hide()
+        layout.addWidget(widget)
     actions = QtWidgets.QDialogButtonBox()
     apply = actions.addButton("Request change", actions.ButtonRole.AcceptRole)
     apply.setEnabled(False)
     cancel = actions.addButton(actions.StandardButton.Cancel)
     cancel.setDefault(True)
-    group.buttonClicked.connect(lambda _: apply.setEnabled(True))
+    apply.setAutoDefault(False)
+
+    def changed(button):
+        full = buttons.get(button) == "full"
+        acknowledge.setChecked(False)
+        warning.setVisible(full)
+        acknowledge.setVisible(full)
+        apply.setText("Enable Full Access" if full else "Request change")
+        apply.setEnabled(not full)
+        cancel.setDefault(True)
+        dialog.adjustSize()
+
+    group.buttonClicked.connect(changed)
+    acknowledge.toggled.connect(apply.setEnabled)
     actions.accepted.connect(dialog.accept)
     actions.rejected.connect(dialog.reject)
     layout.addWidget(actions)
-    return buttons.get(group.checkedButton()) if dialog.exec() else None
+    if not dialog.exec():
+        return None
+    mode = buttons.get(group.checkedButton())
+    if mode == "full" and not acknowledge.isChecked():
+        return None
+    return mode
+
+
+def _full_warning(screen):
+    """Accept only the known live Codex dialog, with the affirmative choice selected."""
+    _, title, body = screen[-2400:].rpartition("Enable full access?")
+    if not title:
+        return False
+    warning, footer, rest = body.partition("enter select · esc back")
+    if not footer or (rest.strip() and not rest.strip().startswith("› ")):
+        return False
+    return " ".join(warning.split()) == (
+        "When Codex runs with full access, it can edit any file on your computer and run commands "
+        "with network, without your approval. Exercise caution when enabling full access. This "
+        "significantly increases the risk of data loss, leaks, or unexpected behavior. "
+        "› 1. Yes, continue anyway Apply full access for this session "
+        "2. Cancel Go back without enabling full access")
+
+
+def full_target(name):
+    """Pin the named terminal before the native dialog. Never take pane IDs from the page."""
+    from wrapper_unix import _OWNER_FORMAT, _owned_pane
+    try:
+        owner = subprocess.check_output(
+            ["tmux", "display-message", "-p", "-t", "=agentchattr-" + name + ":", _OWNER_FORMAT],
+            stderr=subprocess.DEVNULL, timeout=1).strip()
+        return owner if _owned_pane(owner) else None
+    except (OSError, subprocess.SubprocessError):
+        return None
+
+
+def confirm_full(identity, still_current):
+    """Desktop process only. No file request or web API can invoke this action directly."""
+    from wrapper_unix import _owned_pane
+    def screen():
+        if not still_current() or _owned_pane(identity) != pane:
+            return ""
+        state = subprocess.check_output(["tmux", "display-message", "-p", "-t", pane,
+                                         "#{pane_current_command} #{pane_in_mode} #{pane_dead}"], timeout=.75)
+        if state.strip() != b"codex 0 0":
+            return ""
+        return subprocess.check_output(["tmux", "capture-pane", "-p", "-t", pane],
+                                       timeout=.75).decode("utf8", "replace")
+    try:
+        pane = _owned_pane(identity)
+        if not pane or not _full_warning(screen()):
+            return "confirm"
+        time.sleep(.08)
+        if not _full_warning(screen()):
+            return "unconfirmed"
+        # Select only the explicit numbered action. Never press Enter on a default.
+        subprocess.run(["tmux", "send-keys", "-t", pane, "-l", "1"], check=True, timeout=.75)
+        for _ in range(12):
+            time.sleep(.08)
+            tail = screen()[-1200:]
+            if not menu_open(tail) and "Permission selection requested: Full Access" in tail:
+                return "sent"
+        return "unconfirmed"
+    except (OSError, subprocess.SubprocessError):
+        return "unconfirmed"
 
 
 def menu_open(screen):

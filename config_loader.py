@@ -178,5 +178,14 @@ def load_config(root: Path | None = None) -> dict:
             agents["gemini"] = dict(command="gemini", cwd=str(room.resolve()),
                                     label="Gemini", color="#4285f4")
     _apply_env_overrides(config)
+    workspace = os.environ.get("AGENTCHATTR_WORKSPACE")
+    if workspace:
+        folder = Path(workspace)
+        if not folder.is_absolute() or not folder.is_dir():
+            raise ValueError("The selected workspace is unavailable")
+        for provider in ("codex", "claude", "gemini"):
+            agent = config.get("agents", {}).get(provider)
+            if agent and Path(agent.get("command", "")).stem.lower() == provider:
+                agent["cwd"] = str(folder.resolve())
 
     return config

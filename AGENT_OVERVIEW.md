@@ -4,7 +4,7 @@ Open **Agents** in the chat header. The dashboard uses local CLI records from th
 
 ## Desktop setup
 
-Open the AgentChattr desktop app. The default local room on port 8300 starts the private panel on 8312 for enrolled Ubuntu installations. Ordinary browser tabs cannot pair or review requests. Use **Approvals → Pair** and confirm only an Ubuntu prompt you requested. Pairing lasts up to eight hours. Restarting the panel clears it.
+Open the WingsDesk desktop app. The default local room on port 8300 starts the private panel on 8312 for enrolled Ubuntu installations. Ordinary browser tabs cannot pair or review requests. Use **Approvals → Pair** and confirm only an Ubuntu prompt you requested. Pairing lasts up to eight hours. Restarting the panel clears it.
 
 Open **Agents** to select a model or permissions for the next launch. Review the proposed change in **Approvals**. Saving a preset does not approve commands. The current agent keeps its settings until relaunched.
 
@@ -12,7 +12,7 @@ Open **Agents** to select a model or permissions for the next launch. Review the
 
 Choose **Workspace edits · ask to escalate** and review the change in **Approvals**. This persists across Codex launches for this installation. Start a fresh Codex session. Use **Add project folder** in the native launch dialog to include a trusted project outside the room for that launch. Use **Additional folders…** for separate directories. Each starts with existing read access. Check **Allow edits** to include a writable directory for this launch only. Check the paths before selecting **Start agent**.
 
-Codex can run commands and edit or delete files in writable folders without a prompt. It routes requests for additional access to you. AgentChattr instructs Codex to ask in chat before critical actions such as deleting existing work or deploying. That instruction relies on the agent following it. A chat reply cannot authorize a CLI permission prompt. Keep **Read only** for enforced write restrictions.
+Codex can run commands and edit or delete files in writable folders without a prompt. It routes requests for additional access to you. WingsDesk instructs Codex to ask in chat before critical actions such as deleting existing work or deploying. That instruction relies on the agent following it. A chat reply cannot authorize a CLI permission prompt. Keep **Read only** for enforced write restrictions.
 
 ### Automatic review
 

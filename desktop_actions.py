@@ -15,6 +15,8 @@ class Action(NamedTuple):
 
 ACTIONS = (
     Action("Agent overview", "overview-toggle"),
+    Action("Changes and Git status", "changes-toggle"),
+    Action("Team room", "team-toggle"),
     Action("Approvals", "approvals-toggle"),
     Action("Open the session launcher", "session-launch-btn"),
     Action("Show or hide jobs", "jobs-toggle"),
@@ -36,6 +38,33 @@ ACTIONS = (
 def search(query):
     terms = query.casefold().split()
     return [a for a in ACTIONS if all(term in a.label.casefold() for term in terms)]
+
+
+def commands(snapshot, query):
+    """Build choices for current registrations only. No transcript or account data."""
+    terms = query.casefold().split()
+    rows = []
+    for agent in snapshot.agents:
+        if agent.state == "offline":
+            continue
+        for verb in ("status", "usage", "compact", "switch", "stop", "permissions"):
+            label = f"/{verb} @{agent.name}"
+            if all(term in label.casefold() for term in terms):
+                rows.append(label)
+    return rows
+
+
+def command_script(label, server_url):
+    import re
+    match = re.fullmatch(r"/(status|usage|compact|switch|stop|permissions) @([A-Za-z0-9_.-]{1,64})", label)
+    if not match:
+        raise ValueError("Unknown agent command")
+    url = urlsplit(server_url)
+    target = json.dumps(match[2])
+    call = ("window.AgentsPanel?.focus(" + target + ")" if match[1] == "permissions"
+            else "window.AgentCommands?.handle(" + json.dumps(label) + ")")
+    return ("if(location.origin===" + json.dumps(f"{url.scheme}://{url.netloc}") +
+            " && location.pathname==='/' && !document.querySelector('dialog[open]')){" + call + "}")
 
 
 def script(action, server_url):
@@ -127,6 +156,13 @@ def install(ui):
         from desktop_ui import widen_dialogs
         widen_dialogs(QtWidgets.QApplication.instance())
         parent = ui.window.native
+        app = QtWidgets.QApplication.instance()
+        app.setApplicationDisplayName("WingsDesk")
+        app.setDesktopFileName("agentchattr-desktop")
+        icon = QtGui.QIcon(str(Path(__file__).parent / "static" / "wingsdesk.png"))
+        if not icon.isNull():
+            app.setWindowIcon(icon)
+            parent.setWindowIcon(icon)
         page = parent.webview.page()
         ui.native_access = install_access(page, ui.server_url, getattr(ui.room_server, "guest", False))
         page.setUrl(QtCore.QUrl(ui.server_url))
@@ -171,10 +207,17 @@ def install(ui):
             QListWidget::item:selected { background: #5733a3; color: white; }
         """)
 
+        native_actions = {}
+        choices = []
+
         def refresh(text):
             results.clear()
-            for action in search(text):
-                results.addItem(action.label)
+            choices[:] = search(text)
+            choices.extend(name for name in native_actions if all(
+                word in name.casefold() for word in text.casefold().split()))
+            choices.extend(commands(ui.snapshot, text))
+            for action in choices:
+                results.addItem(action.label if isinstance(action, Action) else action)
             results.setCurrentRow(0)
             hint.setText("↑ ↓  Navigate     Enter  Select     Esc  Close     •     Drafts stay unsent"
                          if results.count() else "No actions match. Try “review” or “jobs”.")
@@ -183,10 +226,14 @@ def install(ui):
             row = results.currentRow()
             if row < 0 or not dialog.isVisible():
                 return
-            action = search(edit.text())[row]
+            action = choices[row]
             dialog.accept()
             parent.webview.setFocus()
-            parent.webview.page().runJavaScript(script(action, ui.server_url))
+            if action in native_actions:
+                native_actions[action]()
+                return
+            code = script(action, ui.server_url) if isinstance(action, Action) else command_script(action, ui.server_url)
+            parent.webview.page().runJavaScript(code)
 
         def open_palette():
             edit.clear()
@@ -213,13 +260,42 @@ def install(ui):
         settings.triggered.connect(lambda: parent.webview.page().runJavaScript(
             script(next(a for a in ACTIONS if a.control == "settings-toggle"), ui.server_url)))
         menu.addAction(settings)
+        quiet = menu.addAction("Do Not Disturb")
+        quiet.setCheckable(True)
+        def silence(on):
+            ui.notifier.quiet = on
+            page.setAudioMuted(on)
+        quiet.toggled.connect(silence)
+        native_actions["Toggle Do Not Disturb"] = quiet.trigger
         menu.addSeparator()
         from desktop_rooms import add_controls
         if not getattr(getattr(ui, "room_server", None), "guest", False):
             add_agents(menu, ui)
+            def accounts():
+                from desktop_accounts import show_accounts
+                show_accounts(parent)
+            menu.addAction("Accounts…", accounts)
+            def peek():
+                from desktop_peek import show_peek
+                show_peek(ui, parent)
+            menu.addAction("Terminal preview…", peek)
+            def workspaces():
+                from desktop_workspaces import show_workspaces
+                show_workspaces(ui, parent)
+            def tests():
+                from desktop_tests import show_tests
+                show_tests(ui, parent)
+            menu.addAction("Workspaces…", workspaces)
+            menu.addAction("Tests and runs…", tests)
+            native_actions.update({"Accounts": accounts, "Terminal preview": peek,
+                                   "Workspaces": workspaces, "Tests and runs": tests})
+        def open_search():
+            page.runJavaScript("if(location.origin===" + json.dumps(ui.server_url.split('/?', 1)[0].rstrip('/')) +
+                               " && location.pathname==='/') window.LocalSearch?.open()")
+        native_actions["Search channels and jobs"] = open_search
         add_controls(menu, ui)
         menu.addSeparator()
-        menu.addAction("Quit AgentChattr…", ui.confirm_quit)
+        menu.addAction("Quit WingsDesk…", ui.confirm_quit)
         ui.workspace_menu = menu
         # Preserve per-room scale without modifying the system display settings.
         prefs = QtCore.QSettings(str(ui.data_dir / ".desktop" / "window.ini"),
@@ -262,7 +338,7 @@ def install(ui):
         help_menu.addAction("Keyboard shortcuts").triggered.connect(lambda: page_help("window.SettingsDialog?.open('shortcuts')"))
         help_menu.addSeparator()
         help_menu.addAction("Check for updates…").triggered.connect(lambda: page_help("HelpMenu.openUpdate(true)"))
-        help_menu.addAction("About AgentChattr").triggered.connect(lambda: page_help("HelpMenu.openAbout()"))
+        help_menu.addAction("About WingsDesk").triggered.connect(lambda: page_help("HelpMenu.openAbout()"))
         ui.help_menu = help_menu
         ui.quick_actions = dialog
 

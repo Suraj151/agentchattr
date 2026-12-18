@@ -130,6 +130,16 @@ def exercise(ui):
             ui.view_menu.actions()[2].trigger()
             assert abs(view.zoomFactor()-1.0) < 0.001
         gui_call(zoom)
+        def quiet_mode():
+            actions = {a.text(): a for a in ui.workspace_menu.actions()}
+            for title in ("Workspaces…", "Accounts…", "Terminal preview…", "Tests and runs…"):
+                assert title in actions, title
+            quiet = actions["Do Not Disturb"]
+            quiet.trigger()
+            assert ui.notifier.quiet and w.native.webview.page().isAudioMuted()
+            quiet.trigger()
+            assert not ui.notifier.quiet and not w.native.webview.page().isAudioMuted()
+        gui_call(quiet_mode)
         assert ui.tray_available() is False
         assert w.evaluate_js("document.getElementById('input').value = 'Draft'; true")
         def open_action():

@@ -14,7 +14,7 @@ html.desktop ::-webkit-scrollbar-thumb { background: var(--border-strong); borde
 html.desktop ::-webkit-scrollbar-thumb:hover { background: var(--text-dim); background-clip: padding-box; }
 /* Clear keyboard focus, as in native apps. */
 html.desktop :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
-/* The window title already says AgentChattr; drop web-only promo pills. */
+/* The window title already says WingsDesk; drop web-only promo pills. */
 html.desktop .discord-pill { display: none; }
 @media (prefers-reduced-motion: reduce) {
     html[data-motion="system"] *, html[data-motion="system"] *::before, html[data-motion="system"] *::after {

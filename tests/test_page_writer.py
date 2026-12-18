@@ -4,6 +4,7 @@ import asyncio
 import sys
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 import app  # noqa: E402
@@ -43,6 +44,28 @@ class PageWriterTests(unittest.IsolatedAsyncioTestCase):
         await asyncio.wait_for(app.broadcast({"id": 1, "text": "hi"}), 1)
         await asyncio.sleep(0.05)
         self.assertEqual(len(fast.sent), 1)
+
+    async def test_large_frames_bound_a_stalled_page(self):
+        ws = FakeSocket(block=True)
+        task = app._attach_page_writer(ws)
+        with patch.object(app, "_PAGE_QUEUE_BYTES", 1024):
+            await ws.send_text("x" * 800)
+            await asyncio.sleep(0)
+            with self.assertRaises(RuntimeError):
+                await ws.send_text("x" * 800)
+            await asyncio.gather(task, return_exceptions=True)
+        self.assertEqual(ws.closed, 1013)
+
+    async def test_history_drains_between_large_batches(self):
+        ws = FakeSocket(delay=.001)
+        task = app._attach_page_writer(ws)
+        with patch.object(app, "_PAGE_QUEUE_BYTES", 1024):
+            for size in (200, 1200, 800) * 4:
+                await ws._send_history("x" * size)
+            ws._page_writer_stop()
+            await task
+        self.assertEqual(len(ws.sent), 12)
+        self.assertIsNone(ws.closed)
 
     async def test_a_page_that_stops_reading_is_closed(self):
         ws = FakeSocket(block=True)

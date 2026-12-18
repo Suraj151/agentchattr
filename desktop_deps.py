@@ -1,4 +1,4 @@
-"""Find, and install for this user only, the programs AgentChattr Desktop needs.
+"""Find, and install for this user only, the programs WingsDesk needs.
 
     detect()                -> {"codex": path|None, "claude": path|None, "tmux": path|None}
     install(name, progress) -> absolute path of the working program; raises DepError
@@ -55,7 +55,7 @@ def search_dirs(home: Path | None = None) -> list[Path]:
     manager folders, then the inherited PATH. A desktop shortcut gets a minimal
     PATH, so the explicit folders matter."""
     home = home or Path.home()
-    dirs = [TOOLS / "bin", home / ".local/share/agentchattr/.tools/bin", home / ".local/bin",
+    dirs = [TOOLS / "bin", home / ".local/share/wingsdesk/.tools/bin", home / ".local/share/agentchattr/.tools/bin", home / ".local/bin",
             home / ".npm-global/bin", home / ".bun/bin", home / ".claude/local",
             Path("/opt/homebrew/bin"), Path("/usr/local/bin"), Path("/usr/bin"), Path("/bin")]
     if WINDOWS:

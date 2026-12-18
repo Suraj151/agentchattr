@@ -1,8 +1,8 @@
-# AgentChattr Desktop
+# WingsDesk
 
 ## Install once
 
-Use the [one-time setup in the README](README.md#1-install-once). It checks
+Use the [one-time setup guide](GUIDE.md#1-install-once). It checks
 the agent and terminal tools before adding a shortcut and opening the app.
 Keep the extracted folder in a permanent location. Sign in through each
 provider's own terminal when prompted. Your logins are separate from setup.
@@ -11,13 +11,25 @@ For an unattended check with dependencies present, add `--no-launch` to the
 Linux installer. It verifies the tools and creates the shortcut without starting
 the window. If tools are missing, run setup interactively to review installation.
 
-Setup downloads Qt WebEngine and the Python dependencies into `.tools/desktop-qt`. No administrator rights are needed for the app shortcut. This is a Python source distribution. Each OS installs its own runtime packages. The shortcuts reference the project folder. Rerun setup if you move it. To remove the app, delete the AgentChattr Desktop shortcut and the desktop environment. Preserve the data folder for your chat history.
+Setup downloads Qt WebEngine and the Python dependencies into `.tools/desktop-qt`. No administrator rights are needed for the app shortcut. This is a Python source distribution. Each OS installs its own runtime packages. The shortcuts reference the project folder. Rerun setup if you move it. To remove the app, delete the WingsDesk shortcut and the desktop environment. Preserve the data folder for your chat history.
 
 Linux needs a graphical desktop with Qt's platform libraries. On Ubuntu 22.04 check that `libxcb-cursor0`, `libxkbcommon-x11-0`, `libnss3` and `libasound2` are installed. On Ubuntu 24.04 the audio package is named `libasound2t64`. Avoid running as root. macOS and Linux agent wrappers also use tmux. The Windows wrappers use a console. Follow the README for CLI setup and the optional Ubuntu owner approval setup.
 
+## Refresh an existing Linux shortcut
+
+The Linux update script refreshes the launcher. If you updated the files manually and still see **AgentChattr Desktop** in Applications, quit the old app. Open a terminal in the updated installation folder and run this command with the desktop environment already installed.
+
+```sh
+sh macos-linux/install_desktop.sh --shortcut-only
+```
+
+For a standard launcher pointing to this installation, the installer updates the name and icon while preserving the launch command and options. The filename stays `agentchattr-desktop.desktop`. If the launcher points to another installation, running setup here replaces it. If the shortcut is missing and you originally installed with `--user-services`, append that option to recreate it with service support.
+
+Open **WingsDesk** from Applications. If the dock still shows the old icon, unpin it and pin WingsDesk again.
+
 ## Daily use
 
-Open **AgentChattr Desktop**. The app checks for an existing local room. When no server is present it starts one, waits for chat and both MCP ports, and opens a window. Choose **Workspace → Start Codex** or **Workspace → Start Claude**. Check the project folder, model and permission preset. Confirm to launch the CLI in a new terminal. Keep that terminal open. Existing terminal launchers also work. Clicking the app icon again requests that the first window come forward.
+Open **WingsDesk**. The app checks for an existing local room. When no server is present it starts one, waits for chat and both MCP ports, and opens a window. Choose **Workspace → Start Codex** or **Workspace → Start Claude**. Check the project folder, model and permission preset. Confirm to launch the CLI in a new terminal. Keep that terminal open. Existing terminal launchers also work. Clicking the app icon again requests that the first window come forward.
 
 On Linux machines already configured with the trusted `~/.local/bin/agentchattr start` service helper, install with `--user-services` to start that machine's server, Claude and Codex on launch. Only use this option for the default room on the original installation. Normal installs do not invoke a service helper.
 
@@ -32,7 +44,7 @@ Choose **View** to zoom in or out. Use Ctrl and plus or minus (⌘ on macOS), or
 
 **Use Running Room** opens the existing chat with a separate browser profile. It leaves both histories intact and disables agent launch from the other installation. **Start Separately** uses free ports for this launch. Desktop approvals use the default room on port 8300. **Retry** checks again. **Cancel** leaves the server alone.
 
-**Workspace → Server** shows the current port and who controls the server. Choose **Restart Server** to reconnect everyone or **Stop Server and Quit** to disconnect the room. Save drafts first. Both actions require confirmation and apply only to the desktop’s child process or the verified AgentChattr Linux user service. For an external server, use the application that started it. After a restart, pair again.
+**Workspace → Server** shows the current port and who controls the server. Choose **Restart Server** to reconnect everyone or **Stop Server and Quit** to disconnect the room. Save drafts first. Both actions require confirmation and apply only to the desktop’s child process or the verified WingsDesk Linux user service. For an external server, use the application that started it. After a restart, pair again.
 
 ## Private review
 

@@ -10,8 +10,8 @@ import time
 import urllib.request
 
 ROOT = Path(__file__).resolve().parent
-REPO = "https://github.com/Suraj151/agentchattr"
-API = "https://api.github.com/repos/Suraj151/agentchattr/commits?sha=dev&per_page=100"
+REPO = "https://github.com/Suraj151/wingsdesk"
+API = "https://api.github.com/repos/Suraj151/wingsdesk/commits?sha=dev&per_page=100"
 LOCK = threading.Lock()
 _cache = None
 
@@ -40,7 +40,7 @@ def _local():
     supported = branch == "dev"
     if git:
         origin = _git("remote", "get-url", "origin").lower().removesuffix(".git")
-        supported &= origin in (REPO.lower(), "git@github.com:suraj151/agentchattr")
+        supported &= origin in (REPO.lower(), "git@github.com:suraj151/wingsdesk")
     steps = ["Finish active work, close the app and back up the installation folder."]
     if git:
         steps.append("Open a terminal in the installation folder. Run git status and save local changes first.")
@@ -56,7 +56,7 @@ def _local():
                       "Copy its contents into the existing installation folder, replacing app files. "
                       "Keep config.toml, data/ and uploads/. Avoid nesting the extracted folder.",
                       "Rerun setup if dependencies changed."])
-    steps.append("Restart any separately managed server, reopen AgentChattr if needed and check Help → About.")
+    steps.append("Restart any separately managed server, reopen WingsDesk if needed and check Help → About.")
     return dict(current=_read("VERSION"), install="git" if git else "zip", revision=revision[:10],
                 branch=branch, python=platform.python_version(), repo=REPO,
                 url=REPO + ("/tree/dev" if git else "/archive/refs/heads/dev.zip"), steps=steps), revision, supported
@@ -67,7 +67,7 @@ def info():
 
 
 def _fetch():
-    req = urllib.request.Request(API, headers={"User-Agent": "AgentChattr"})
+    req = urllib.request.Request(API, headers={"User-Agent": "WingsDesk"})
     with urllib.request.urlopen(req, timeout=5) as response:
         return json.loads(response.read(2_000_000))
 

@@ -1,0 +1,163 @@
+"""Make the README pictures from the real app in a throwaway room with made-up people, agents and files.
+
+No real chat, account, path or repository is read. Needs Chrome and ImageMagick (convert).
+Usage:  .tools/desktop-qt/bin/python qa/readme_shots.py      (writes docs/images/)
+"""
+import base64
+import json
+import subprocess
+import sys
+import tempfile
+import time
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "tests" / "browser"))
+from live_harness import LiveRoom  # noqa: E402
+from team_panel import FAKE as TEAM  # noqa: E402
+
+OUT = ROOT / "docs" / "images"
+DIFF = "\n".join(["@@ -12,6 +12,9 @@ function showRecipe(recipe) {", "   const page = document.querySelector('#recipe');",
+                  "   page.querySelector('h1').textContent = recipe.name;", "-  page.querySelector('p').textContent = recipe.steps;",
+                  "+  for (const step of recipe.steps) {", "+    page.querySelector('ol').append(makeStep(step));", "+  }",
+                  "+  page.querySelector('.time').textContent = recipe.minutes + ' min';", "   page.hidden = false;", " }"])
+FILES = [("src/recipe.js", "modified", 4, 1), ("src/recipe.css", "modified", 18, 2), ("tests/recipe.test.js", "added", 31, 0)]
+CHANGES = """
+(() => {
+  const real = window.fetch, json = b => Promise.resolve(new Response(JSON.stringify(b), {headers: {'Content-Type': 'application/json'}}));
+  window.fetch = (url, opts) => {
+    const u = new URL(String(url), location.origin), path = u.searchParams.get('path');
+    if (u.pathname !== '/api/changes') return real(url, opts);
+    if (u.searchParams.has('status')) return json({upstream: 'origin/main', staged: 0, unstaged: 3, conflicts: 0, ahead: 1, behind: 0, draft: 'Show recipe steps as a list'});
+    return json(path ? {agent: 'claude', path, binary: false, truncated: false, diff: %s}
+      : {agent: 'claude', folder: 'recipe-site', branch: 'recipe-steps', head: 'a1b2c3d', shared: false, truncated: false, files: %s});
+  };
+})();
+""" % (json.dumps(DIFF), json.dumps([dict(path=p, status=s, additions=a, deletions=d, binary=False) for p, s, a, d in FILES]))
+
+
+# Made-up agent activity, no welcome tour, and the room notice about approvals hidden.
+AGENTS = """
+(() => {
+  localStorage.setItem('help_seen', '1');
+  const real = window.fetch, t = () => Math.floor(Date.now() / 1000);
+  const common = {permissions: 'workspace-write', permission_turn: 'first', preset: 'default', children: []};
+  window.fetch = (url, opts) => {
+    if (new URL(String(url), location.origin).pathname !== '/api/overview') return real(url, opts);
+    return Promise.resolve(new Response(JSON.stringify({agents: [
+      {...common, name: 'claude', provider: 'claude', label: 'Claude', state: window.__state || 'working', updated: t(), model: 'Opus', tokens: 46000, capacity: 200000, weekly_left: 72, choices: ['default']},
+      {...common, name: 'codex', provider: 'codex', label: 'Codex', state: window.__state || 'tool', updated: t(), model: 'GPT', tokens: 31000, capacity: 200000, weekly_left: 64, choices: ['default', 'workspace-write', 'read-only']}]}), {headers: {'Content-Type': 'application/json'}}));
+  };
+  document.addEventListener('DOMContentLoaded', () => { const c = document.createElement('style'); c.textContent = '#ov-pair { display: none !important; }'; document.head.append(c); });
+})();
+"""
+
+
+class Shots:
+    def __init__(self, room):
+        self.room, self.frames, self.tmp = room, [], Path(tempfile.mkdtemp())
+
+    def png(self, path):
+        path.write_bytes(base64.b64decode(self.room.call("Page.captureScreenshot", format="png")["data"]))
+
+    def still(self, name):
+        time.sleep(.6)
+        raw = self.tmp / "still.png"
+        self.png(raw)
+        subprocess.run(["convert", raw, "-strip", "-colors", "200", f"PNG8:{OUT / name}"], check=True)
+
+    def frame(self, hold):
+        """One picture of a moving image, shown for `hold` hundredths of a second."""
+        path = self.tmp / f"{len(self.frames):03}.png"
+        self.png(path)
+        self.frames.append((path, hold))
+
+    def movie(self, name):
+        args = ["convert", "-loop", "0"]
+        for path, hold in self.frames:
+            args += ["-delay", str(hold), str(path)]
+        subprocess.run([*args, "-resize", "900x", "+dither", "-colors", "96", "-layers", "Optimize", str(OUT / name)], check=True)
+        self.frames = []
+
+
+def main():
+    OUT.mkdir(parents=True, exist_ok=True)
+    with LiveRoom(1180, 720) as room:
+        for source in (AGENTS, CHANGES, TEAM.replace('EW Sim', 'Recipe site').replace('127.0.0.1:8310', 'maya-laptop:8310')):
+            room.call("Page.addScriptToEvaluateOnNewDocument", source=source)
+        room.open_page()
+        agents = {n: t for n, t in (room.register("claude"), room.register("codex"))}
+        room.wait("document.querySelectorAll('#agent-status .status-pill').length >= 2", "agents")
+        for name, token in agents.items():
+            room.post(f"/api/heartbeat/{name}", {"active": True}, token)
+        time.sleep(1.5)
+        s = Shots(room)
+
+        def say(name, text, **extra):
+            room.post("/api/send", {"sender": name, "text": text, "channel": "general", **extra}, agents[name])
+            time.sleep(.7)
+
+        def typed(text, step=9):
+            for k in range(step, len(text) + step, step):
+                room.js("(() => { const i = document.querySelector('#input'); i.focus(); i.value = %s; i.dispatchEvent(new Event('input', {bubbles: true})); document.querySelector('#mention-menu')?.classList.add('hidden'); })()" % json.dumps(text[:k]))
+                s.frame(9)
+            room.js("sendMessage()")
+            time.sleep(.6)
+            s.frame(90)
+
+        typed("@claude @codex show each recipe step as a list, and add a cooking time")
+        say("claude", "I'll do the page. @codex can you write the tests?")
+        s.frame(150)
+        say("codex", "On it. I'll check that **every step** shows and the time is right.")
+        s.frame(150)
+        say("claude", "The steps are in `src/recipe.js`. One question for you: where should the cooking time go?",
+            choices=["Under the title", "Next to the photo"])
+        s.frame(190)
+        room.js("[...document.querySelectorAll('button')].find(b => b.textContent.trim() === 'Under the title')?.click()")
+        time.sleep(.8)
+        s.frame(110)
+        say("claude", "Done. The time now shows under the title.")
+        s.frame(120)
+        say("codex", "All 6 tests pass ✅")
+        s.frame(320)
+        s.movie("chat.gif")
+        s.still("chat.png")
+
+        room.js("document.querySelector('#changes-toggle').click()")
+        room.wait("document.querySelectorAll('.changes-file').length === 3", "changes")
+        room.js("document.querySelector('.changes-file').click()")
+        s.still("changes.png")
+        room.js("Changes.toggle(false)")
+
+        room.js("""(async () => { for (const [title, body] of [['Recipe steps as a list', 'Show each step on its own line.'], ['Add a search box', 'Find recipes by name.'], ['Check the phone layout', 'Make sure photos fit.']])
+          await fetch('/api/jobs', {method: 'POST', headers: {'Content-Type': 'application/json', 'X-Session-Token': SESSION_TOKEN}, body: JSON.stringify({title, body, channel: 'general'})}); })()""")
+        time.sleep(.6)
+        room.js("toggleJobsPanel()")
+        s.still("jobs.png")
+        room.js("toggleJobsPanel()")
+
+        room.js("Team.toggle()")
+        time.sleep(.4)
+        room.js("__team.joined = true; __team.agents[0].shared = true; __team.members[0].agents = ['claude']")
+        room.js("(() => { const i = document.querySelector('#team-panel input, #team-panel textarea'); i.value = 'http://maya-laptop:8310/#demo'; i.dispatchEvent(new Event('input', {bubbles: true})); })()")
+        time.sleep(1)
+        room.js("[...document.querySelectorAll('#team-panel button')].find(b => /^join/i.test(b.textContent.trim()))?.click()")
+        time.sleep(.8)
+        room.js("__team.push('Morning! My Codex is checking the phone layout.'); __team.push('Great, my Claude just finished the recipe page.', 'maya', 'm1')")
+        s.still("team.png")
+        room.js("Team.toggle(false)")
+
+        room.js("document.querySelector('#local-search-toggle').click()")
+        time.sleep(.3)
+        room.js("(() => { const f = document.querySelector('#local-search form'); f.elements.q.value = 'time'; f.requestSubmit(); })()")
+        s.still("search.png")
+        room.js("document.querySelector('#local-search').close()")
+
+        room.js("document.querySelector('#overview-toggle').click()")
+        s.still("agents.png")
+    for p in sorted(OUT.iterdir()):
+        print(f"{p.name}: {p.stat().st_size // 1024} KB")
+
+
+if __name__ == "__main__":
+    main()

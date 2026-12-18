@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Claude Code PermissionRequest hook -> AgentChattr owner panel (opt-in).
+"""Claude Code PermissionRequest hook -> WingsDesk owner panel (opt-in).
 
 Claude Code runs this when it is about to show a permission dialog. It sends
 the request to the private owner panel (owner_panel.py, 127.0.0.1:8312) and
@@ -158,7 +158,7 @@ def decision_output(reply: dict | None) -> dict | None:
         decision = {"behavior": "allow"}
     elif answer == "deny":
         feedback = reply.get("feedback")
-        message = "Denied by the owner in AgentChattr."
+        message = "Denied by the owner in WingsDesk."
         if isinstance(feedback, str) and feedback.strip():
             message += " Owner feedback: " + _CTRL.sub(" ", feedback.strip())[:1000]
         decision = {"behavior": "deny", "message": message}

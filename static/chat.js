@@ -52,6 +52,9 @@ Object.defineProperty(window, '_lastMentionedAgent', {
 
 // --- Drag-scroll for overflow containers ---
 function enableDragScroll(el) {
+    // The pill containers outlive every rebuild (each reconnect rebuilds the pills): attach once.
+    if (el._dragScroll) return;
+    el._dragScroll = true;
     let isDown = false, startX, scrollLeft;
     el.addEventListener('mousedown', e => {
         if (e.button !== 0) return;  // left-click only
@@ -256,29 +259,99 @@ function renderMarkdown(text) {
     text = text.replace(/\x00C(\d+)\x00/g, function(_, i) { return codeSlots[parseInt(i)]; });
     // Restore paths
     text = text.replace(/\x00P(\d+)\x00/g, (_, i) => pathSlots[parseInt(i)]);
-    // Parse markdown, then color @mentions, URLs, and file paths in the output
-    let html = marked.parse(text);
+    // Parse markdown, keep only safe markup, then color @mentions and link URLs and file paths.
+    let html = safeHtml(marked.parse(text));
     // Remove wrapping <p> tags for single-line messages to keep them inline
     const trimmed = html.trim();
     if (trimmed.startsWith('<p>') && trimmed.endsWith('</p>') && trimmed.indexOf('<p>', 1) === -1) {
         html = trimmed.slice(3, -4);
     }
-    html = colorMentions(html);
-    html = linkifyUrls(html);
-    html = linkifyPaths(html);
     return html;
 }
 
-function linkifyUrls(html) {
-    // Match http/https URLs not already inside an <a> tag.
-    // We match tags first to skip them, then capture URLs in the same pass.
-    return html.replace(/<a\b[^>]*>.*?<\/a>|(?<!["=])(https?:\/\/[^\s<>"')\]]+)/gs, (match, url) => {
-        if (url) {
-            return `<a href="${url}" target="_blank" rel="noopener">${url}</a>`;
+// Messages come from agents, which quote web pages and files: none of it may run or restyle the
+// page. Only the markup markdown itself produces is kept. Everything else is shown as text.
+const SAFE_TAGS = new Set(('A BLOCKQUOTE BR CODE DEL EM H1 H2 H3 H4 H5 H6 HR IMG INPUT LI OL P PRE STRONG ' +
+    'TABLE TBODY TD TH THEAD TR UL').split(' '));
+const SAFE_ATTRS = { A: ['href', 'title'], IMG: ['src', 'alt', 'title'], CODE: ['class'], OL: ['start'],
+    TD: ['align'], TH: ['align'], INPUT: ['checked'] };
+const SAFE_LINKS = { href: ['http:', 'https:', 'mailto:'], src: ['http:', 'https:'] };
+
+function safeHtml(html) {
+    // A template's content is inert: nothing in it loads or runs.
+    const root = document.createElement('template');
+    root.innerHTML = html;
+    for (const el of [...root.content.querySelectorAll('*')].reverse()) {
+        if (el.namespaceURI !== 'http://www.w3.org/1999/xhtml' || !SAFE_TAGS.has(el.tagName)
+                || (el.tagName === 'INPUT' && el.getAttribute('type') !== 'checkbox')) {
+            el.replaceWith(document.createTextNode(el.outerHTML));
+            continue;
         }
-        return match;
-    });
+        for (const { name, value } of [...el.attributes]) {
+            let keep = (SAFE_ATTRS[el.tagName] || []).includes(name);
+            if (keep && SAFE_LINKS[name]) {
+                try { keep = SAFE_LINKS[name].includes(new URL(value, location.href).protocol); } catch (_) { keep = false; }
+            }
+            if (keep && name === 'class') keep = /^language-[\w+#.-]+$/.test(value);
+            if (!keep) el.removeAttribute(name);
+            // Later passes skip tags by their angle brackets, so none may sit inside an attribute.
+            else if (/[<>]/.test(value)) el.setAttribute(name, value.replace(/</g, '‹').replace(/>/g, '›'));
+        }
+        if (el.tagName === 'INPUT') { el.type = 'checkbox'; el.disabled = true; }
+        if (el.tagName === 'A') { el.target = '_blank'; el.rel = 'noopener'; }
+    }
+    decorateText(root.content);
+    return root.innerHTML;
 }
+
+// @mentions, web addresses and file paths in the text, built as elements rather than as HTML.
+function decorateText(root) {
+    const windows = '[A-Z]:[\\\\/][\\w\\-.\\\\ /]+';
+    const unix = '(?<![\\w/:])/(?:Users|home|tmp|opt|var|etc|usr)/[\\w\\-./ ]+';
+    const pattern = new RegExp('(https?://[^\\s<>"\')\\]]+)|((?<![\\w/])' + windows
+        + (serverPlatform !== 'win32' ? '|' + unix : '') + ')|@(\\w[\\w-]*)', 'g');
+    const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+    const nodes = [];
+    while (walker.nextNode()) nodes.push(walker.currentNode);
+    for (const node of nodes) {
+        const inLink = node.parentElement?.closest('a');
+        const out = document.createDocumentFragment();
+        let at = 0;
+        for (const m of node.data.matchAll(pattern)) {
+            const [match, url, path, name] = m;
+            if (inLink && !name) continue;
+            const el = document.createElement(name ? 'span' : 'a');
+            el.textContent = match;
+            if (name) {
+                const color = mentionColor(name);
+                el.className = 'mention';
+                el.setAttribute('style', 'color: ' + color);
+            } else if (url) {
+                el.href = url;
+                el.target = '_blank';
+                el.rel = 'noopener';
+            } else {
+                el.className = 'file-link';
+                el.setAttribute('href', '#');
+                el.dataset.path = path;
+                el.title = 'Open in file manager';
+            }
+            out.append(node.data.slice(at, m.index), el);
+            at = m.index + match.length;
+        }
+        if (at) {
+            out.append(node.data.slice(at));
+            node.replaceWith(out);
+        }
+    }
+}
+
+document.addEventListener('click', (e) => {
+    const link = e.target.closest?.('a.file-link[data-path]');
+    if (!link) return;
+    e.preventDefault();
+    openPath(link.dataset.path);
+});
 
 let serverPlatform = 'win32';  // default, updated on connect
 async function detectPlatform() {
@@ -287,22 +360,6 @@ async function detectPlatform() {
         const data = await r.json();
         serverPlatform = data.platform || 'win32';
     } catch (e) { /* fallback to win32 */ }
-}
-
-function linkifyPaths(html) {
-    // Windows paths: E:\foo\bar or E:/foo/bar
-    html = html.replace(/(?<!["=\/])([A-Z]):[\\\/][\w\-.\\ \/]+/g, (match) => {
-        const escaped = match.replace(/\\/g, '\\\\').replace(/'/g, "\\'");
-        return `<a class="file-link" href="#" onclick="openPath('${escaped}'); return false;" title="Open in file manager">${match}</a>`;
-    });
-    // Unix paths: /Users/..., /home/..., /tmp/..., /opt/..., /var/..., /etc/...
-    if (serverPlatform !== 'win32') {
-        html = html.replace(/(?<!["=\w])(\/(?:Users|home|tmp|opt|var|etc|usr)\/[\w\-.\/ ]+)/g, (match) => {
-            const escaped = match.replace(/'/g, "\\'");
-            return `<a class="file-link" href="#" onclick="openPath('${escaped}'); return false;" title="Open in file manager">${match}</a>`;
-        });
-    }
-    return html;
 }
 
 async function openPath(path) {
@@ -1149,6 +1206,7 @@ function appendMessage(msg, options = {}) {
         const choicesHtml = msg.type === 'decision' && Array.isArray(msg.metadata?.choices)
             ? '<div class="decision-choices"></div>' : '';
         el.innerHTML = `<div class="todo-strip"></div>${isSelf ? '' : avatarHtml}<div class="chat-bubble" style="--bubble-color: ${senderColor}">${replyHtml}<div class="bubble-header"><span class="msg-sender" style="color: ${senderColor}">${escapeHtml(msg.sender)}</span>${rolePillHtml}<span class="msg-time">${msg.time || ''}</span><span class="msg-num">#${msg.id}</span></div><div class="msg-text">${textHtml}</div>${choicesHtml}${attachmentsHtml}<button class="convert-job-pill" onclick="startJobFromMessage(${msg.id}); event.stopPropagation();" title="Convert to job">convert to job</button><button class="bubble-copy" onclick="copyMessage(${msg.id}, event)" title="Copy message"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg></button></div><div class="msg-actions"><button class="reply-btn" onclick="startReply(${msg.id}, event)">reply</button><button class="todo-hint" onclick="todoCycle(${msg.id}); event.stopPropagation();">${statusLabel}</button><button class="delete-btn" onclick="deleteClick(${msg.id}, event)" title="Delete">del</button></div>`;
+        window.linkEditorRefs?.(el.querySelector('.msg-text'), msg.sender);
         if (choicesHtml) renderQuestion(el.querySelector('.decision-choices'), msg);
         if (todoStatus) el.classList.add('msg-todo', `msg-todo-${todoStatus}`);
         if (msg.metadata?.session_output) el.classList.add('session-output');
@@ -1226,21 +1284,12 @@ function getColor(sender) {
     return 'var(--user-color)';
 }
 
-function colorMentions(textHtml) {
-    // Match any @word — we'll resolve color per match
-    return textHtml.replace(/@(\w[\w-]*)/gi, (match, name) => {
-        const lower = name.toLowerCase();
-        if (lower === 'both' || lower === 'all') {
-            return `<span class="mention" style="color: var(--accent)">@${name}</span>`;
-        }
-        const resolved = resolveAgent(lower);
-        if (resolved) {
-            const color = getColor(resolved);
-            return `<span class="mention" style="color: ${color}">@${name}</span>`;
-        }
-        // Non-agent mention (e.g. @ben, @user) — use user color
-        return `<span class="mention" style="color: var(--user-color)">@${name}</span>`;
-    });
+function mentionColor(name) {
+    const lower = name.toLowerCase();
+    if (lower === 'both' || lower === 'all') return 'var(--accent)';
+    const resolved = resolveAgent(lower);
+    // Non-agent mention (e.g. @ben, @user): use user color
+    return resolved ? getColor(resolved) : 'var(--user-color)';
 }
 
 function scrollToBottom(instant = false) {
@@ -1339,6 +1388,7 @@ function recolorMessages() {
         const textEl = el.querySelector('.msg-text');
         if (textEl && el.dataset.rawText) {
             textEl.innerHTML = styleHashtags(renderMarkdown(el.dataset.rawText));
+            window.linkEditorRefs?.(textEl, el.querySelector('.msg-sender')?.textContent);
             addCodeCopyButtons(el);
         }
     }
@@ -2341,7 +2391,7 @@ async function exportHistory() {
         const blob = await resp.blob();
         const disposition = resp.headers.get('Content-Disposition') || '';
         const match = disposition.match(/filename="(.+?)"/);
-        const filename = match ? match[1] : 'agentchattr-export.zip';
+        const filename = match ? match[1] : 'wingsdesk-export.zip';
         const a = document.createElement('a');
         a.href = URL.createObjectURL(blob);
         a.download = filename;

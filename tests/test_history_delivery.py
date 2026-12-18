@@ -34,6 +34,118 @@ class HistoryDeliveryTests(unittest.TestCase):
                             'ws_clients': set()}.items():
             self.stack.enter_context(patch.object(app, name, value))
 
+    def test_malformed_frames_do_not_disconnect_or_store_garbage(self):
+        frames = ["{", "null", "false", "[]", "42", '"bad"']
+        for key in ("text", "channel", "attachments", "reply_to", "sender"):
+            for value in (True, [None], {"invalid": 1}):
+                frames.append(json.dumps({"type": "message", "text": "bad", key: value}))
+        frames.append(json.dumps({"type": "message", "text": "ok", "reply_to": "7"}))
+        class Socket:
+            query_params = {"token": "test"}
+            async def accept(self): pass
+            async def send_text(self, raw): pass
+            async def receive_text(self):
+                if frames:
+                    return frames.pop(0)
+                raise WebSocketDisconnect()
+        asyncio.run(app.websocket_endpoint(Socket()))
+        self.assertEqual([(m["text"], m["reply_to"]) for m in self.messages.get_recent(10)], [("ok", 7)])
+
+    def test_reconnect_waves_keep_order_and_release_writers(self):
+        import gc
+        import weakref
+        sockets = weakref.WeakSet()
+
+        class Page:
+            query_params = {"token": "test"}
+            def __init__(self):
+                sockets.add(self)
+                self.ready = asyncio.Event()
+                self.disconnect = asyncio.Event()
+                self.ids = []
+
+            async def accept(self): pass
+
+            async def receive_text(self):
+                self.ready.set()
+                await self.disconnect.wait()
+                raise WebSocketDisconnect()
+
+            async def send_text(self, raw):
+                frame = json.loads(raw)
+                if frame["type"] == "message":
+                    self.ids.append(frame["data"]["id"])
+
+        async def wave():
+            pages = [Page() for _ in range(12)]
+            tasks = [asyncio.create_task(app.websocket_endpoint(page)) for page in pages]
+            await asyncio.gather(*(page.ready.wait() for page in pages))
+            for i in range(100):
+                await app.broadcast({"id": i, "text": "synthetic"})
+            for page in pages:
+                page.disconnect.set()
+            await asyncio.gather(*tasks)
+            for page in pages:
+                self.assertEqual(page.ids, list(range(100)))
+            self.assertFalse(app.ws_clients)
+
+        async def run():
+            for _ in range(20):
+                await wave()
+            await asyncio.sleep(0)
+            gc.collect()
+            self.assertEqual(len(sockets), 0)
+            self.assertEqual(asyncio.all_tasks(), {asyncio.current_task()})
+
+        asyncio.run(asyncio.wait_for(run(), 30))
+
+    def test_failed_initialization_releases_page(self):
+        with patch.object(self.messages, 'get_todos', side_effect=RuntimeError('init')):
+            with self.assertRaisesRegex(RuntimeError, 'init'):
+                self.read_connection()
+        self.assertFalse(app.ws_clients)
+
+    def test_cancel_with_stalled_writer(self):
+        async def run():
+            ready = asyncio.Event()
+            class Socket:
+                query_params = {'token': 'test'}
+                async def accept(self): pass
+                async def receive_text(self):
+                    ready.set()
+                    await asyncio.Event().wait()
+                async def send_text(self, raw):
+                    await asyncio.Event().wait()
+            task = asyncio.create_task(app.websocket_endpoint(Socket()))
+            await asyncio.wait_for(ready.wait(), 2)
+            task.cancel()
+            with self.assertRaises(asyncio.CancelledError):
+                await asyncio.wait_for(task, 2)
+            self.assertFalse(app.ws_clients)
+            self.assertEqual(asyncio.all_tasks(), {asyncio.current_task()})
+        asyncio.run(run())
+
+    def test_upload_cleanup_only_removes_own_files(self):
+        from unittest.mock import AsyncMock
+        with tempfile.TemporaryDirectory() as folder:
+            target = Path(folder) / 'fixed.png'
+            upload = Mock(filename='tiny.png', read=AsyncMock())
+            app.config['images'] = {'upload_dir': folder, 'max_size_mb': 4 / 1048576}
+            with patch.object(app.uuid, 'uuid4', return_value=Mock(hex='fixed')):
+                for failure in ([b'12345'], [b'12', asyncio.CancelledError()]):
+                    upload.read.side_effect = failure
+                    if len(failure) == 1:
+                        self.assertEqual(asyncio.run(app.upload_image(upload, None)).status_code, 413)
+                    else:
+                        with self.assertRaises(asyncio.CancelledError):
+                            asyncio.run(app.upload_image(upload, None))
+                    self.assertFalse(target.exists())
+                upload.read.side_effect = [b'1234', b'']
+                self.assertEqual(asyncio.run(app.upload_image(upload, None)).status_code, 200)
+                with self.assertRaises(FileExistsError):
+                    asyncio.run(app.upload_image(upload, None))
+                self.assertEqual(target.read_bytes(), b'1234')
+
     def read_connection(self, interrupt=False):
         frames = []
         class Socket:

@@ -90,7 +90,7 @@
         let info;
         try { info = await getJSON('/api/app-info'); } catch (_) { info = null; }
         const body = [];
-        body.push(el('p', 'help-lead', 'AgentChattr is a local chat room where you and your AI coding agents (Claude, Codex, Gemini) coordinate work: mentions, channels, jobs, rules, schedules and approvals, in a desktop app.'));
+        body.push(el('p', 'help-lead', 'WingsDesk is a local chat room where you and your AI coding agents (Claude, Codex, Gemini) coordinate work: mentions, channels, jobs, rules, schedules and approvals, in a desktop app.'));
         if (info) {
             body.push(rows([
                 ['Version', info.current],
@@ -104,9 +104,9 @@
         const actions = el('div', 'help-actions');
         const copy = el('button', null, 'Copy details');
         copy.type = 'button';
-        copy.onclick = () => navigator.clipboard?.writeText(info ? ['AgentChattr ' + info.current,
+        copy.onclick = () => navigator.clipboard?.writeText(info ? ['WingsDesk ' + info.current,
             info.revision && 'revision ' + info.revision, info.branch && 'branch ' + info.branch,
-            info.install && 'install ' + info.install, info.python && 'python ' + info.python].filter(Boolean).join('\n') : 'AgentChattr')
+            info.install && 'install ' + info.install, info.python && 'python ' + info.python].filter(Boolean).join('\n') : 'WingsDesk')
             .then(() => window.showToast?.('Details copied'), () => {});
         const check = el('button', null, 'Check for updates');
         check.type = 'button';
@@ -133,7 +133,7 @@
             if (d.notes) out.push(el('p', 'help-notes', String(d.notes)));
             out.push(el('h3', null, 'How to update (' + (INSTALL[d.install] || 'your install') + ')'));
             out.push(steps(d.steps));
-            out.push(el('p', 'help-muted', 'Your chat history, settings and uploads (config.toml, data/ and uploads/) are kept. Restart AgentChattr after updating.'));
+            out.push(el('p', 'help-muted', 'Your chat history, settings and uploads (config.toml, data/ and uploads/) are kept. Restart WingsDesk after updating.'));
         } else {
             out.push(el('p', 'help-state current', "You're up to date" + (d.current ? ' (' + d.current + (d.revision ? ' · ' + d.revision : '') + ')' : '') + '.'));
             if (d.steps?.length) {
@@ -228,7 +228,7 @@
             item('Keyboard shortcuts', () => window.SettingsDialog?.open('shortcuts')),
             el('hr'),
             item('Check for updates…', () => openUpdate(true)),
-            item('About AgentChattr', openAbout));
+            item('About WingsDesk', openAbout));
         document.body.append(menu);
         if (button) {
             button.removeAttribute('onclick');
@@ -245,7 +245,7 @@
             else if (e.key === 'ArrowUp') { e.preventDefault(); items[(i - 1 + items.length) % items.length].focus(); }
         });
         document.addEventListener('click', e => { if (!menu.contains(e.target)) closeMenu(); });
-        about = dialog('about-dialog', 'About AgentChattr');
+        about = dialog('about-dialog', 'About WingsDesk');
         update = dialog('update-dialog', 'Software update');
         notice = el('div', 'update-notice');
         notice.id = 'update-notice';

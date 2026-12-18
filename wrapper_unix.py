@@ -86,7 +86,8 @@ def _owned_pane(identity):
     return pane if result.returncode == 0 and result.stdout.strip() == identity else None
 
 
-def inject(text: str, *, tmux_session: str, delay: float = 0.3, identity=None) -> bool:
+def inject(text: str, *, tmux_session: str, delay: float = 0.3, identity=None,
+           wait_for_input=None) -> bool:
     """Deliver text to the agent CLI as ONE bracketed paste, then press Enter.
 
     Why a paste and not send-keys: a pty's raw input queue is finite (1024
@@ -109,7 +110,7 @@ def inject(text: str, *, tmux_session: str, delay: float = 0.3, identity=None) -
     """
     buffer_name = f"agentchattr-inject-{os.getpid()}-{uuid.uuid4().hex[:8]}"
     try:
-        return _deliver(text, tmux_session, buffer_name, delay, identity)
+        return _deliver(text, tmux_session, buffer_name, delay, identity, wait_for_input)
     except Exception as exc:  # launching tmux itself failed, not a non-zero exit
         print(f"  INJECT FAILED: {type(exc).__name__}: {exc}")
         try:
@@ -138,7 +139,30 @@ def _wait_for_model_choice(identity, stop_requested):
     return False
 
 
-def _deliver(text: str, tmux_session: str, buffer_name: str, delay: float, identity=None) -> bool:
+def _wait_for_claude_input(identity, stop_requested):
+    """Keep the current queue item in the watcher until the owner clears the menu."""
+    from approvals import parse_prompt
+    while not (stop_requested and stop_requested()):
+        pane = _owned_pane(identity)
+        if not pane:
+            return False
+        result = subprocess.run(["tmux", "capture-pane", "-p", "-J", "-t", pane],
+                                capture_output=True, timeout=TMUX_COMMAND_TIMEOUT)
+        if result.returncode or not result.stdout.strip():
+            return False
+        screen = result.stdout.decode("utf-8", "replace").rstrip()
+        # Claude also uses confirmation footers for choices outside approvals.
+        footer = screen.splitlines()[-1].strip()
+        menu = re.search(r"(?i)\benter\s+to\s+(?:select|confirm|continue|submit)\b"
+                         r"|\besc to cancel\b", footer)
+        if not menu and not parse_prompt("claude", screen):
+            return not (stop_requested and stop_requested())
+        time.sleep(1)
+    return False
+
+
+def _deliver(text: str, tmux_session: str, buffer_name: str, delay: float, identity=None,
+             wait_for_input=None) -> bool:
     """The paste-then-Enter sequence; every tmux exit status is checked."""
     pane = _pane_id(tmux_session) if identity is None else _owned_pane(identity)
     if pane is None:
@@ -157,7 +181,8 @@ def _deliver(text: str, tmux_session: str, buffer_name: str, delay: float, ident
         return False
 
     # -p: bracket the paste if the pane asked for it; -d: drop the buffer after.
-    if identity is not None and _owned_pane(identity) != pane:
+    if ((wait_for_input and not wait_for_input())
+            or (identity is not None and _owned_pane(identity) != pane)):
         _drop_buffer(buffer_name)
         return False
     pasted = subprocess.run(
@@ -172,6 +197,10 @@ def _deliver(text: str, tmux_session: str, buffer_name: str, delay: float, ident
 
     # Scale delay with text length so longer prompts get more processing time
     time.sleep(max(delay, len(text) * 0.001))
+    # The watcher consumes its queue entry before calling inject. Hold here,
+    # without ever replaying the paste, if a menu appeared during the delay.
+    if wait_for_input and not wait_for_input():
+        return False
     if identity is not None and _owned_pane(identity) != pane:
         return False
     entered = subprocess.run(
@@ -380,6 +409,7 @@ def run_agent(
         finally:
             input_lock.release()
 
+    deliver.managed_pane = lambda: identity
     deliver.permissions = permissions
     deliver.compact = compact
 
@@ -388,6 +418,13 @@ def run_agent(
         if target and Path(command).stem.lower() == "codex":
             if not _wait_for_model_choice(target, lambda: identity != target):
                 return False
+        if target and Path(command).stem.lower() == "claude":
+            def ready():
+                # The lifecycle loop owns stop/switch requests. Calling its
+                # callback here could consume a request while holding input_lock.
+                return _wait_for_claude_input(target, lambda: identity != target)
+            return inject(text, tmux_session=session_name, delay=inject_delay,
+                          identity=target, wait_for_input=ready)
         return bool(target) and inject(text, tmux_session=session_name,
                                        delay=inject_delay, identity=target)
 

@@ -144,6 +144,33 @@ def s_tray_close(ui, srv):
     ui.confirm_quit()
 
 
+def s_tray_cycles(ui, srv):
+    """Exercise native close-to-tray and restore with the fake server only."""
+    from qtpy import QtCore, QtGui, QtWidgets
+    w = ui.window
+    assert wait_for(lambda: api_ready(w))
+    assert wait_for(lambda: ui.tray_available() and gui_call(lambda: bool(ui.tray._menu.actions())))
+
+    def counts():
+        QtCore.QCoreApplication.sendPostedEvents(None, QtCore.QEvent.Type.DeferredDelete)
+        widgets = QtWidgets.QApplication.allWidgets()
+        return {"widgets": len(widgets),
+                "actions": len(ui.tray._menu.findChildren(QtGui.QAction)),
+                "windows": len(QtWidgets.QApplication.topLevelWidgets())}
+
+    samples = []
+    for cycle in range(1, 26):
+        gui_call(lambda: w.native.close())
+        assert wait_for(lambda: not gui_call(lambda: w.native.isVisible()), 3, 0.02)
+        ui.show()
+        assert wait_for(lambda: gui_call(lambda: w.native.isVisible()), 3, 0.02)
+        if cycle % 5 == 0:
+            assert api_ready(w)
+            samples.append(gui_call(counts))
+    result(cycles=cycle, retained=samples)
+    ui.quit()
+
+
 def s_foreign_origin(ui, srv):
     w = ui.window
     assert wait_for(lambda: api_ready(w))
@@ -219,7 +246,7 @@ def main(name):
     if name != "server_failures":
         srv.start()
     srv.set_state("approval")
-    if name in ("tray_close", "soak"):
+    if name in ("tray_close", "tray_cycles", "soak"):
         force_tray()
     data = tempfile.mkdtemp(prefix="acqa-")
     ui = du.build(webview.create_window, srv.url + "?desktop=1", data)

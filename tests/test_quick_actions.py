@@ -40,6 +40,17 @@ class QuickActions(unittest.TestCase):
         self.assertEqual(search("nonexistent"), [])
         self.assertEqual(len(search("")), len(ACTIONS))
 
+    def test_current_session_commands(self):
+        from desktop_actions import commands, command_script
+        from desktop_ui import Agent, Snapshot
+        snap = Snapshot([Agent("one", "One", "active"), Agent("two", "Two", "offline")], True)
+        self.assertEqual(commands(snap, "switch"), ["/switch @one"])
+        self.assertEqual(len(commands(snap, "")), 6)
+        self.assertIn("AgentCommands?.handle", command_script("/status @one", URL))
+        self.assertIn("AgentsPanel?.focus", command_script("/permissions @one", URL))
+        with self.assertRaises(ValueError):
+            command_script("/unexpected @one", URL)
+
     def test_whitelist_and_markup(self):
         page = (ROOT / "static/index.html").read_text(encoding="utf-8")
         for action in ACTIONS:

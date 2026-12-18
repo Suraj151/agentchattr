@@ -7,7 +7,7 @@ cd /d "%~dp0.."
 set AGENT_NAME=%~1
 if "%AGENT_NAME%"=="" (
     echo.
-    echo   agentchattr — API Agent Launcher
+    echo   WingsDesk — API Agent Launcher
     echo   ---------------------------------
     echo   Enter the agent name from your config.local.toml
     echo   Example: qwen, mistral, llama, deepseek
@@ -30,7 +30,7 @@ call .venv\Scripts\activate.bat
 REM Start server if not already running, then wait for it
 python -c "import socket; socket.create_connection(('127.0.0.1', 8300), 1)" >nul 2>&1
 if %errorlevel% neq 0 (
-    start "agentchattr server" cmd /c "python run.py"
+    start "WingsDesk server" cmd /c "python run.py"
 )
 :wait_server
 python -c "import socket; socket.create_connection(('127.0.0.1', 8300), 1)" >nul 2>&1

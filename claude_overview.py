@@ -29,6 +29,7 @@ Claude Code. They appear only when the owner opts in to claude_telemetry_hook.py
 from __future__ import annotations
 
 import json
+from functools import lru_cache
 import os
 import re
 import time
@@ -232,6 +233,12 @@ def _child_state(records: list[dict]) -> str:
     return "working"
 
 
+@lru_cache(maxsize=64)
+def _cached_child_state(log: Path, stamp: tuple) -> str:
+    # Retain only the derived state. Transcript text stays out of the cache.
+    return _child_state(_tail_records(log, TAIL_BYTES // 4))
+
+
 def _children(session_dir: Path) -> list[dict]:
     folder = session_dir / "subagents"
     try:
@@ -246,12 +253,14 @@ def _children(session_dir: Path) -> list[dict]:
         role = role if isinstance(role, str) and re.fullmatch(r"[A-Za-z0-9_.:-]{1,40}", role) else "agent"
         short = log.stem[len("agent-"):][:7]
         name = f"{role} {short}" if re.fullmatch(r"[A-Za-z0-9]{1,7}", short) else role
-        records = _tail_records(log, TAIL_BYTES // 4)
         try:
-            updated = log.stat().st_mtime
+            st = log.stat()
+            updated = st.st_mtime
+            state = _cached_child_state(log, (st.st_dev, st.st_ino, st.st_size,
+                                              st.st_mtime_ns, st.st_ctime_ns))
         except OSError:
             updated = None
-        state = _child_state(records)
+            state = "unknown"
         # A fresh transcript with no turn yet in its tail is a starting agent.
         if state == "unknown" and updated is not None and time.time() - updated < RECENT_SECONDS:
             state = "working"

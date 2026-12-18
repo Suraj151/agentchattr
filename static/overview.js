@@ -24,7 +24,32 @@
         if (text != null) item.textContent = text;
         return item;
     }
+    function addAccountReview(container, agent) {
+        const api = window.pywebview?.api;
+        if (!api?.review_account) {
+            container.append(el('small', 'Open the Claude terminal to choose an account.'));
+            return;
+        }
+        const button = el('button', 'Review account change', 'ov-account-review');
+        button.type = 'button';
+        const status = el('small');
+        status.setAttribute('role', 'status');
+        button.onclick = async () => {
+            button.disabled = true;
+            try {
+                const result = await api.review_account(agent.name);
+                status.textContent = result === 'sent' ? 'Choice sent. Check Claude for confirmation.'
+                    : result === 'cancelled' ? 'Left in terminal.' : 'Prompt changed or unavailable. Check the Claude terminal.';
+            } catch (_) {
+                status.textContent = 'Review this choice in the Claude terminal.';
+            } finally {
+                button.disabled = false;
+            }
+        };
+        container.append(button, status);
+    }
     function stateText(a) {
+        if (a.account_choice) return 'Account choice needed';
         if (a.model_choice) return 'Choose model in terminal';
         if (a.state === 'limited' && a.limit_reset)
             return 'Usage limit reached · Resets ' + new Date(a.limit_reset * 1000).toLocaleString();
@@ -311,7 +336,7 @@
         if (a.provider === 'gemini')
             box.append(el('small', 'Gemini folder trust and tool requests stay in its terminal. Model availability depends on your CLI and account.'));
         box.append(el('strong','Next launch'), menu('Model', a.models || ['default'], 'model'),
-                   menu('Permissions', a.choices, 'preset'), description, info, submit);
+                   menu('Default permissions for new sessions', a.choices, 'preset'), description, info, submit);
         return box;
     }
     function card(a, expanded) {
@@ -328,7 +353,8 @@
         }
         if (a.approval) {
             const callout = el('div', a.approval, 'ov-alert');
-            if (!a.model_choice) callout.append(el('p', 'Review the exact request in the ' + a.provider + ' terminal. This prompt needs a terminal response. For future requests, review the room’s PermissionRequest hook in /hooks.'));
+            if (a.account_choice) addAccountReview(callout, a);
+            else if (!a.model_choice) callout.append(el('p', 'Review the exact request in the ' + a.provider + ' terminal. This prompt needs a terminal response. For future requests, review the room’s PermissionRequest hook in /hooks.'));
             box.append(callout);
         }
         const metrics = el('div', null, 'ov-metrics');
@@ -532,6 +558,11 @@
     function renderTerminalWaits(agents) {
         const rows = agents.filter(a => a.approval).map(a => {
             const row = el('div', null, 'ov-term-item');
+            if (a.account_choice) {
+                row.append(el('strong', (a.label || a.name) + ' · Account choice needed'), el('p', a.approval));
+                addAccountReview(row, a);
+                return row;
+            }
             row.append(el('strong', (a.label || a.name) + ' · Terminal response required'), el('p', a.approval),
                        el('small', a.model_choice ? 'This choice stays in the terminal.' : 'Open the ' + (a.label || a.provider || a.name) + ' terminal to review and answer this prompt. Pairing cannot move it back here.'));
             return row;
@@ -542,6 +573,8 @@
         for (const a of agents) {
             if (alerts[a.state] && activity.get(a.name)?.state !== a.state && typeof showToast === 'function')
                 showToast((a.label || a.name) + ' · ' + stateText(a) + '. Check the terminal.', 'error');
+            if (a.account_choice && !activity.get(a.name)?.account_choice && typeof showToast === 'function')
+                showToast((a.label || a.name) + ' needs an account choice. Open Agents to review.');
             if (a.model_choice && !activity.get(a.name)?.model_choice && typeof showToast === 'function')
                 showToast((a.label || a.name) + ' needs a model choice. Open its terminal.');
         }
@@ -666,7 +699,7 @@
             showPair('offline');
             frame.removeAttribute('src');
             hint.hidden = false;
-            hint.textContent = 'Panel offline. On Ubuntu, run sh macos-linux/install.sh from the checkout and restart AgentChattr. Retrying automatically.';
+            hint.textContent = 'Panel offline. On Ubuntu, run sh macos-linux/install.sh from the checkout and restart WingsDesk. Retrying automatically.';
             setBrowserCount(0);
         } finally { checking = false; }
     }
@@ -727,7 +760,7 @@
             received = new Date();
             // Ignore log timestamps, model lists and other details not shown in the strip.
             const key = JSON.stringify(agents.map(a => [
-                a.name, a.label, a.provider, a.state, a.approval, a.model_choice, a.limit_reset, a.tool, a.model,
+                a.name, a.label, a.provider, a.state, a.approval, a.account_choice, a.model_choice, a.limit_reset, a.tool, a.model,
                 a.context_left, a.capacity, a.tokens, a.session_left, a.weekly_left,
                 (a.children || []).filter(c => busy(c.state)).length
             ]));

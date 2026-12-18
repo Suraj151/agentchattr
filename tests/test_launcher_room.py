@@ -35,7 +35,7 @@ class LocalRoom(unittest.TestCase):
                     self.assertTrue(desktop.is_chat(server.port))
                     wrong = desktop.Server(cfg)
                     wrong.data = Path(tmp) / "another-room"
-                    with self.assertRaisesRegex(desktop.StartupError, "Another AgentChattr room"):
+                    with self.assertRaisesRegex(desktop.StartupError, "Another WingsDesk room"):
                         wrong.start()
                     other.start()
                     self.assertIsNone(other.child)

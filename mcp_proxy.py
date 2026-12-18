@@ -31,6 +31,7 @@ import sys
 from http.server import HTTPServer, BaseHTTPRequestHandler
 from socketserver import ThreadingMixIn
 from urllib.request import Request, urlopen
+from http.client import HTTPException
 from urllib.error import HTTPError, URLError
 
 log = logging.getLogger(__name__)
@@ -173,9 +174,13 @@ class McpIdentityProxy:
                     resp_headers = resp.headers
                 except HTTPError as e:
                     status = e.code
-                    resp_body = e.read()
+                    try:
+                        resp_body = e.read()
+                    except (HTTPException, OSError):
+                        self.send_error(502, "Incomplete upstream error response")
+                        return
                     resp_headers = e.headers
-                except (URLError, OSError) as e:
+                except (HTTPException, URLError, OSError) as e:
                     self.send_error(502, f"Upstream error: {e}")
                     return
 
@@ -200,7 +205,11 @@ class McpIdentityProxy:
                     resp = urlopen(req, timeout=300)
                 except HTTPError as e:
                     status = e.code
-                    resp_body = e.read()
+                    try:
+                        resp_body = e.read()
+                    except (HTTPException, OSError):
+                        self.send_error(502, "Incomplete upstream error response")
+                        return
                     resp_headers = e.headers
                     self.send_response(status)
                     self._send_response_headers(resp_headers)
@@ -211,7 +220,7 @@ class McpIdentityProxy:
                     return
                 except BrokenPipeError:
                     return
-                except (URLError, OSError) as e:
+                except (HTTPException, URLError, OSError) as e:
                     self.send_error(502, f"Upstream error: {e}")
                     return
 
@@ -246,9 +255,13 @@ class McpIdentityProxy:
                     resp_headers = resp.headers
                 except HTTPError as e:
                     status = e.code
-                    resp_body = e.read()
+                    try:
+                        resp_body = e.read()
+                    except (HTTPException, OSError):
+                        self.send_error(502, "Incomplete upstream error response")
+                        return
                     resp_headers = e.headers
-                except (URLError, OSError) as e:
+                except (HTTPException, URLError, OSError) as e:
                     self.send_error(502, f"Upstream error: {e}")
                     return
 

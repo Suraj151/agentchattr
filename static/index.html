@@ -3,25 +3,28 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>agentchattr</title>
-    <link rel="stylesheet" href="/static/style.css?v=263">
+    <title>WingsDesk</title>
+    <link rel="stylesheet" href="/static/style.css?v=264">
     <link rel="stylesheet" href="/static/sessions.css?v=223">
     <link rel="stylesheet" href="/static/jobs.css?v=225">
-    <link rel="icon" href="/static/favicon.ico">
+    <link rel="icon" href="/static/wingsdesk.ico">
     <link rel="stylesheet" href="/static/agent-commands.css?v=1">
     <link rel="stylesheet" href="/static/overview.css?v=18">
     <link rel="stylesheet" href="/static/desktop.css?v=8">
     <link rel="stylesheet" href="/static/settings-dialog.css?v=1">
     <link rel="stylesheet" href="/static/activity.css?v=2">
     <link rel="stylesheet" href="/static/help.css?v=1">
-    <script src="/static/desktop.js?v=3"></script>
+    <script src="/static/desktop.js?v=4"></script>
+    <link rel="stylesheet" href="/static/changes.css?v=2">
+    <link rel="stylesheet" href="/static/team.css?v=1">
+    <link rel="stylesheet" href="/static/search.css?v=1">
 </head>
 <body>
     <div id="app">
         <header>
             <div class="header-left">
-                <img src="/static/logo.png" alt="agentchattr" class="header-logo">
-                <h1 id="room-title">agentchattr</h1>
+                <img src="/static/wingsdesk.png" alt="WingsDesk" class="header-logo">
+                <h1 id="room-title">WingsDesk</h1>
                 <a class="discord-pill" href="https://discord.gg/qzfn5YTT9a" target="_blank" rel="noopener" title="Join the Discord">
                     <svg width="14" height="14" viewBox="0 0 71 55" fill="currentColor"><path d="M60.1 4.9A58.5 58.5 0 0045.4.2a.2.2 0 00-.2.1 40.8 40.8 0 00-1.8 3.7 54 54 0 00-16.2 0A37.4 37.4 0 0025.4.3a.2.2 0 00-.2-.1A58.4 58.4 0 0010.5 4.9a.2.2 0 00-.1.1C1.5 18.7-.9 32.2.3 45.5v.2a58.9 58.9 0 0017.7 9a.2.2 0 00.3-.1 42.1 42.1 0 003.6-5.9.2.2 0 00-.1-.3 38.8 38.8 0 01-5.5-2.6.2.2 0 01 0-.4l1.1-.9a.2.2 0 01.2 0 42 42 0 0035.6 0 .2.2 0 01.2 0l1.1.9a.2.2 0 010 .4 36.4 36.4 0 01-5.5 2.6.2.2 0 00-.1.3 47.2 47.2 0 003.6 5.9.2.2 0 00.3.1A58.7 58.7 0 0070.4 45.7v-.2C72 30.1 68 16.7 60.2 5a.2.2 0 00-.1-.1zM23.7 37.3c-3.5 0-6.4-3.2-6.4-7.2s2.8-7.2 6.4-7.2 6.5 3.2 6.4 7.2c0 4-2.8 7.2-6.4 7.2zm23.6 0c-3.5 0-6.4-3.2-6.4-7.2s2.8-7.2 6.4-7.2 6.5 3.2 6.4 7.2c0 4-2.9 7.2-6.4 7.2z"/></svg>
                     Discord
@@ -30,6 +33,7 @@
             </div>
             <div class="header-right">
                 <div id="agent-status"></div>
+                <button type="button" id="team-toggle" onclick="Team.toggle()" aria-controls="team-panel" aria-expanded="false" title="Team room: chat with teammates and their agents">Team<span class="jobs-badge hidden" id="team-badge">0</span></button>
                 <button type="button" id="approvals-toggle" aria-haspopup="dialog" aria-controls="approvals-dialog" title="Agent permission requests">Approvals</button>
                 <button type="button" id="overview-toggle" aria-haspopup="dialog" aria-controls="agent-overview">Agents</button>
                 <button class="settings-btn" id="jobs-toggle" onclick="toggleJobsPanel()" title="Jobs">
@@ -38,6 +42,11 @@
                         <path d="M6 5h4M6 8h4M6 11h2" stroke="currentColor" stroke-width="1.2" stroke-linecap="round"/>
                     </svg>
                     <span class="jobs-badge hidden" id="jobs-badge">0</span>
+                </button>
+                <button class="settings-btn" id="changes-toggle" onclick="Changes.toggle()" title="Changes: agents' working folder edits" aria-controls="changes-panel">
+                    <svg width="16" height="16" viewBox="0 0 16 16" fill="none">
+                        <path d="M5 2v8M5 13.5a1.5 1.5 0 1 0 0-3 1.5 1.5 0 0 0 0 3ZM11 5.5a1.5 1.5 0 1 0 0-3 1.5 1.5 0 0 0 0 3ZM11 5.5c0 4-6 3-6 5" stroke="currentColor" stroke-width="1.2" stroke-linecap="round"/>
+                    </svg>
                 </button>
                 <button class="settings-btn" id="rules-toggle" onclick="toggleRulesPanel()" title="Rules">
                     <svg width="16" height="16" viewBox="0 0 16 16" fill="none">
@@ -74,7 +83,7 @@
             </div>
             <div class="settings-field">
                 <label for="setting-subtitle">This server</label>
-                <input type="text" id="setting-subtitle" placeholder="e.g. urbly" maxlength="40" title="Shown next to agentchattr, to tell this server apart from others">
+                <input type="text" id="setting-subtitle" placeholder="e.g. urbly" maxlength="40" title="Shown next to WingsDesk, to tell this server apart from others">
             </div>
             <div class="settings-field">
                 <label for="setting-font">Font</label>
@@ -228,6 +237,21 @@
                         </div>
                     </div>
                 </div>
+            </aside>
+            <aside id="team-panel" class="hidden" aria-label="Team room">
+                <div class="changes-header">
+                    <span>Team</span>
+                    <button type="button" class="changes-x" onclick="Team.toggle(false)" aria-label="Close team">×</button>
+                </div>
+                <div id="team-body"></div>
+            </aside>
+            <aside id="changes-panel" class="hidden" aria-label="Changes">
+                <div class="changes-header">
+                    <span>Changes</span>
+                    <button type="button" class="changes-refresh" onclick="Changes.show()" title="Refresh">↻</button>
+                    <button type="button" class="changes-x" onclick="Changes.toggle(false)" aria-label="Close changes">×</button>
+                </div>
+                <div id="changes-body"></div>
             </aside>
             <aside id="rules-panel" class="hidden">
                 <div class="rules-grip" id="rules-grip"></div>
@@ -385,11 +409,15 @@
     <script src="/static/channels.js?v=230"></script>
     <script src="/static/rules-panel.js?v=225"></script>
     <script src="/static/activity.js?v=2"></script>
-    <script src="/static/help.js?v=2"></script>
+    <script src="/static/help.js?v=3"></script>
     <script src="/static/agent-commands.js?v=2"></script>
     <script src="/static/voice.js?v=1"></script>
-    <script src="/static/chat.js?v=294"></script>
-    <script src="/static/settings-dialog.js?v=2"></script>
+    <script src="/static/changes.js?v=3"></script>
+    <script src="/static/team.js?v=3"></script>
+    <script src="/static/chat.js?v=298"></script>
+    <script src="/static/editor-links.js?v=1"></script>
+    <script src="/static/search.js?v=1"></script>
+    <script src="/static/settings-dialog.js?v=3"></script>
     <dialog id="agent-overview" aria-labelledby="overview-title">
         <div class="ov-top"><h2 id="overview-title">Agent overview</h2><button type="button" aria-label="Close overview" id="overview-close">×</button></div>
         <p id="overview-note" role="status"></p>
@@ -418,6 +446,6 @@
         <div id="ov-terminal-list"></div>
         <iframe id="ov-panel" title="Private owner decisions" hidden></iframe>
     </dialog>
-    <script src="/static/overview.js?v=43"></script>
+    <script src="/static/overview.js?v=46"></script>
 </body>
 </html>

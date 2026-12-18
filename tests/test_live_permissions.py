@@ -57,3 +57,75 @@ class LiveTests(unittest.TestCase):
     def test_unknown_action(self):
         self.assertEqual(codex.apply_mode(b"", "send-keys"), "unavailable")
         self.assertEqual(actions.send_slash(b"", "codex", "/exit"), "unavailable")
+
+
+FULL_WARNING = """Enable full access?
+When Codex runs with full access, it can edit any file on your
+computer and run commands with network, without your approval.
+Exercise caution when enabling full access. This significantly
+increases the risk of data loss, leaks, or unexpected behavior.
+
+› 1. Yes, continue anyway  Apply full access for this session
+  2. Cancel                Go back without enabling full access
+  enter select · esc back
+
+› Ask Codex to do anything"""
+
+
+class DesktopConfirmationTests(unittest.TestCase):
+    def test_warning_must_match(self):
+        self.assertTrue(codex._full_warning(FULL_WARNING))
+        for screen in (MENU, WARNING, FULL_WARNING.replace("1.", "2."),
+                       FULL_WARNING.replace("› 1.", "1.").replace("2.", "› 2."),
+                       FULL_WARNING.replace("this session", "all sessions"),
+                       FULL_WARNING.replace("enter select", "enter accept")):
+            self.assertFalse(codex._full_warning(screen))
+
+    def test_changed_session_or_screen_never_receives_keys(self):
+        for valid, second in [(False, FULL_WARNING), (True, MENU)]:
+            with patch("wrapper_unix._owned_pane", return_value="%7"), \
+                    patch.object(codex.time, "sleep"), \
+                    patch.object(codex.subprocess, "check_output", side_effect=[
+                        b"codex 0 0", FULL_WARNING.encode(), b"codex 0 0", second.encode()]), \
+                    patch.object(codex.subprocess, "run") as send:
+                current = Mock(side_effect=[True, valid])
+                self.assertEqual(codex.confirm_full(b"owner", current), "unconfirmed")
+                send.assert_not_called()
+
+    def test_confirm_once_on_verified_warning(self):
+        with patch("wrapper_unix._owned_pane", return_value="%7"), \
+                patch.object(codex.time, "sleep"), \
+                patch.object(codex.subprocess, "check_output", side_effect=[
+                    b"codex 0 0", FULL_WARNING.encode(), b"codex 0 0", FULL_WARNING.encode(),
+                    b"codex 0 0", b"Permission selection requested: Full Access"]), \
+                patch.object(codex.subprocess, "run") as send:
+            self.assertEqual(codex.confirm_full(b"owner", lambda: True), "sent")
+            send.assert_called_once_with(["tmux", "send-keys", "-t", "%7", "-l", "1"], check=True, timeout=.75)
+
+    @unittest.skipUnless(__import__("os").environ.get("AGENTCHATTR_TEST_APP") == "1", "Qt opt-in")
+    def test_risk_acknowledgement_is_required_and_resets(self):
+        from qtpy import QtCore, QtWidgets
+        app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
+        observations = []
+        def click():
+            dialog = app.activeModalWidget()
+            try:
+                radios = dialog.findChildren(QtWidgets.QRadioButton)
+                full = next(r for r in radios if r.text() == "Full Access")
+                full.click()
+                check = dialog.findChild(QtWidgets.QCheckBox)
+                apply = next(b for b in dialog.findChildren(QtWidgets.QPushButton) if b.text() == "Enable Full Access")
+                observations.append(check.isVisible() and not apply.isEnabled() and not apply.isDefault())
+                check.click()
+                observations.append(apply.isEnabled())
+                radios[0].click()
+                full.click()
+                observations.append(not check.isChecked() and not apply.isEnabled())
+                check.click()
+                apply.click()
+            finally:
+                if dialog.isVisible():
+                    dialog.reject()
+        QtCore.QTimer.singleShot(50, click)
+        self.assertEqual(codex.choose(None, "test"), "full")
+        self.assertEqual(observations, [True, True, True])

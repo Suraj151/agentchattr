@@ -28,7 +28,7 @@ def readable(detail, tool=None):
         parts.append("Working folder\n" + visible(request["cwd"]))
     if tool in CHAT_ACTIONS:
         if not fields.get("channel") and not fields.get("job_id"):
-            parts.append("Destination selected by AgentChattr")
+            parts.append("Destination selected by WingsDesk")
         for key, label in (("channel", "Channel"), ("job_id", "Job"), ("sender", "Sender"),
                            ("reply_to", "Reply to"), ("image_path", "Image"), ("choices", "Choices"),
                            ("since_id", "After message"), ("limit", "Message limit"), ("message", "Message")):
@@ -53,7 +53,7 @@ def review(data):
     if data["deadline"] <= time.monotonic():
         return "deny"
     dialog = QtWidgets.QDialog()
-    dialog.setWindowTitle("AgentChattr · Private review")
+    dialog.setWindowTitle("WingsDesk · Private review")
     # This process has no Qt parent. The pairing dialog can otherwise retain focus.
     dialog.setWindowFlag(QtCore.Qt.WindowType.WindowStaysOnTopHint, True)
     screen = dialog.screen().availableGeometry()
