@@ -89,6 +89,8 @@ def main():
         parser.error("--user-services requires the existing Linux agentchattr service launcher")
     python = ENV / ("Scripts/python.exe" if os.name == "nt" else "bin/python")
     if not args.shortcut_only:
+        from desktop_sandbox import check_codex
+        check_codex(interactive=not args.no_launch)
         dedicated_room()
         if not python.exists():
             venv.create(ENV, with_pip=True)

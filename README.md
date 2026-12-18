@@ -28,7 +28,8 @@ Keep the folder in a permanent location such as **Documents**. The desktop short
    sh macos-linux/install_desktop.sh
    ```
 
-3. **Finish setup.** If asked, choose **Install everything** (only Claude Code, Codex and tmux, installed for your user without sudo). To review agent requests in the app, choose **Turn on** and confirm in the Ubuntu password window. Choose **Not now** to answer them in the agent's terminal instead. The app opens automatically.
+3. On Ubuntu 24.04, setup tests whether Bubblewrap can start an isolated network for Codex. If prompted, review the [optional system repair](#codex-sandbox-on-ubuntu-2404).
+4. **Finish setup.** If asked, choose **Install everything** (only Claude Code, Codex and tmux, installed for your user without sudo). To review agent requests in the app, choose **Turn on** and confirm in the Ubuntu password window. Choose **Not now** to answer them in the agent's terminal instead. The app opens automatically.
 
 Next time, open **AgentChattr Desktop** from Applications.
 
@@ -49,10 +50,27 @@ If setup stops, check your connection and choose **Retry** or run the installer 
 
 Save drafts and let active tasks finish. For a complete update, choose **Workspace → Server → Stop Server and Quit…** before replacing files. This disconnects everyone in the room. If the server is managed externally, stop it where you started it and choose **Workspace → Quit AgentChattr…**.
 
-- **Git clone** — Open a terminal in the original folder containing this README and run `git pull`. That is the only Git command needed for a routine update. If Git reports conflicting local changes, save those changes before continuing.
+**Git clone on Ubuntu or macOS**
+
+From the original installation folder, run the following as your normal desktop user. For the first update from a version without this script, run `git pull --ff-only` first to get it.
+
+```sh
+sh macos-linux/update.sh
+```
+
+The script pulls the current branch with fast-forward only, then runs `macos-linux/install_desktop.sh` to refresh dependencies and the shortcut and open the app. Use `--user-services` if you originally installed with that flag. A failed pull stops setup. Resolve local conflicts first. If setup fails after the pull, rerun the installer directly. If the server is external, restart it separately.
+
+**Git clone on Windows** — Run `git pull --ff-only` and reopen the app. Rerun the Windows installer if dependencies changed.
+
 - **ZIP download** — Download the new ZIP every time. Back up your installation folder first. Extract the new archive separately, then copy its contents into the **same installation folder** and replace the old application files. Keep your own `config.toml`, `data/` and `uploads/`. Check that the new README replaces the old one at the same path. A nested version folder leaves the shortcut pointing to the old code.
 
-Reopen **AgentChattr Desktop** from Applications. If you manage the server separately, start it first. Pair again for approvals and check that your agents are online. Routine updates reuse the existing installation. Run setup again if the release instructions require new dependencies.
+If the app did not open automatically, reopen **AgentChattr Desktop** from Applications. If you manage the server separately, start it first. Pair again for approvals and check that your agents are online. Routine updates reuse the existing installation. Run setup again if the release instructions require new dependencies.
+
+#### Codex sandbox on Ubuntu 24.04
+
+A loopback initialization error can stop even a read-only command before it reaches your project. Adding folders cannot fix that. Run `sh macos-linux/install_desktop.sh` to repeat the check without pulling.
+
+If Bubblewrap is missing or reports a loopback failure, setup offers an optional repair. Answer **y** to allow sudo to install missing Ubuntu packages and, if needed, load the system `bwrap-userns-restrict` AppArmor profile. This affects Bubblewrap across the machine. Setup preserves an existing profile and checks again. It leaves global user namespace restrictions in place. Press Enter to skip. Noninteractive and `--no-launch` runs skip the repair. If the check still fails, desktop installation continues with a warning. See [Codex Linux prerequisites](https://developers.openai.com/codex/concepts/sandboxing#prerequisites).
 
 #### Which restart do I need?
 
