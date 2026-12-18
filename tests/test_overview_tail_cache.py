@@ -4,7 +4,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-import claude_overview as co
+from wingsdesk.agents import claude_overview as co
 
 
 class ChildCache(unittest.TestCase):

@@ -10,8 +10,8 @@
     const ERRORS = {
         403: 'Only the room owner can view changes.',
         404: 'That agent or file is not available.',
-        409: 'This agent\'s folder is not a Git working tree.',
-        503: 'Git is not available on the room host.',
+        409: 'This agent\'s folder does not use Git, so there are no changes to show.',
+        503: 'Git is not installed on the room’s computer.',
     };
     const STATUS = { added: 'A', modified: 'M', deleted: 'D', untracked: 'U', conflicted: '!' };
     const state = { agent: null, list: null, file: null, listCtl: null, diffCtl: null, loadedAt: 0, open: false };

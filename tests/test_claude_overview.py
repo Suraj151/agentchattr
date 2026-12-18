@@ -10,7 +10,7 @@ ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-import claude_overview as co
+from wingsdesk.agents import claude_overview as co
 
 SECRET = "SECRET-PROMPT-TEXT"
 SID = "e280dadf-dfec-47a3-9f36-02151d5243cc"

@@ -8,8 +8,8 @@ from unittest.mock import patch
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
-import desktop  # noqa: E402
-from desktop_rooms import StartupError  # noqa: E402
+from wingsdesk.desktop import main as desktop  # noqa: E402
+from wingsdesk.desktop.rooms import StartupError  # noqa: E402
 
 ALL = {"tmux": "/t", "claude": "/c", "codex": "/x"}
 
@@ -37,7 +37,7 @@ class EnsureToolsTests(unittest.TestCase):
 
         desktop.ensure_tools(lambda: dict(state["tools"]), run=run, required=tuple(ALL))
         self.assertEqual(len(calls), 1)
-        self.assertTrue(calls[0][-1].endswith("desktop_first_run.py"))
+        self.assertTrue(calls[0][-1].endswith("wingsdesk.desktop.first_run"))
 
     def test_cancelled_setup_raises_clear_error(self):
         with self.assertRaisesRegex(StartupError, "codex"):
@@ -50,7 +50,7 @@ class EnsureToolsTests(unittest.TestCase):
                                  run=lambda *a, **k: SimpleNamespace(returncode=0))
 
     def test_default_required_matches_platform_names(self):
-        import desktop_deps
+        from wingsdesk.desktop import deps as desktop_deps
         present = {name: "/p" for name in desktop_deps.NAMES}
         desktop.ensure_tools(lambda: dict(present), run=lambda *a, **k: self.fail("ran setup"))
 
@@ -61,7 +61,7 @@ class EnsureToolsTests(unittest.TestCase):
 
 class DialogWidthTests(unittest.TestCase):
     def test_widen_dialogs_idempotent(self):
-        import desktop_ui
+        from wingsdesk.desktop import ui as desktop_ui
 
         class App:
             sheet = "QWidget { color: red; }"

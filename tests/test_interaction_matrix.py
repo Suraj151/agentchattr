@@ -6,8 +6,8 @@ from unittest.mock import patch
 
 from fastapi import FastAPI, Request, Response
 
-import app
-from team_agents import TeamAgents
+from wingsdesk.server import app
+from wingsdesk.team.agents import TeamAgents
 
 
 class InteractionMatrix(unittest.TestCase):

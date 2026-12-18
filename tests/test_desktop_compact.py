@@ -3,7 +3,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch, Mock
 
-import desktop_compact as compact
+from wingsdesk.desktop import compact
 
 
 class CompactTests(unittest.TestCase):
@@ -17,7 +17,7 @@ class CompactTests(unittest.TestCase):
                 return Mock(stdout=next(frames).encode())
             sent.append(cmd[-1])
             return Mock(stdout=b"")
-        with patch("wrapper_unix._owned_pane", return_value="%4"), patch.object(
+        with patch("wingsdesk.agents.wrapper_unix._owned_pane", return_value="%4"), patch.object(
                 compact.subprocess, "run", run), patch.object(compact.time, "sleep"):
             return compact.compact_pane("test", provider), sent
 

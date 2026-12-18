@@ -19,6 +19,10 @@ build/
 agents_lineup.svg
 docs/*
 !docs/images/
+!docs/AGENT_OVERVIEW.md
+!docs/DESKTOP.md
+!docs/GUIDE.md
+!docs/TEAM_ROOMS.md
 goals.py
 pr-reviews/
 agentchattr-*.zip

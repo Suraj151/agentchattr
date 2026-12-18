@@ -9,10 +9,10 @@ from unittest.mock import patch
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
-import app
-import mcp_bridge
-from jobs import JobStore
-from store import MessageStore
+from wingsdesk.server import app
+from wingsdesk.server import mcp_bridge
+from wingsdesk.server.jobs import JobStore
+from wingsdesk.server.store import MessageStore
 
 
 class FileAttachmentTests(unittest.TestCase):

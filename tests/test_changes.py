@@ -5,8 +5,8 @@ import tempfile
 import unittest
 from unittest.mock import Mock, patch
 
-import app
-import changes
+from wingsdesk.server import app
+from wingsdesk.server import changes
 
 
 class ChangesTests(unittest.TestCase):

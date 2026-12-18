@@ -106,7 +106,7 @@ def check_growth(samples, limits):
 
 
 async def server(seconds):
-    import app
+    from wingsdesk.server import app
     from test_history_delivery import HistoryDeliveryTests
     fixture = HistoryDeliveryTests()
     fixture.setUp()

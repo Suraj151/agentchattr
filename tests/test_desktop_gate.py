@@ -5,7 +5,7 @@ import stat
 import tempfile
 import unittest
 
-import desktop_gate as g
+from wingsdesk.server import gate as g
 
 
 class GateTests(unittest.TestCase):

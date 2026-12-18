@@ -9,7 +9,7 @@ import unittest
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
-import wrapper_unix  # noqa: E402
+from wingsdesk.agents import wrapper_unix  # noqa: E402
 
 
 @unittest.skipUnless(shutil.which("tmux"), "tmux not installed")

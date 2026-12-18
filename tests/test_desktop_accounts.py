@@ -10,7 +10,7 @@ from pathlib import Path
 from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
-import desktop_accounts as da
+from wingsdesk.desktop import accounts as da
 
 FAKE = """\
 #!{python}
@@ -48,7 +48,7 @@ class Fakes(unittest.TestCase):
             path.chmod(path.stat().st_mode | stat.S_IXUSR)
             (self.dir / (name + ".in")).touch()
             tools[name] = str(path)
-        patch = mock.patch("config_loader.desktop_tools", return_value=tools)
+        patch = mock.patch("wingsdesk.server.config.desktop_tools", return_value=tools)
         patch.start()
         self.addCleanup(patch.stop)
 
@@ -104,7 +104,7 @@ class Commands(Fakes):
         self.assertFalse(da.sign_out("claude"))
 
     def test_missing_cli_and_timeout(self):
-        with mock.patch("config_loader.desktop_tools", return_value={}), mock.patch("shutil.which", return_value=None):
+        with mock.patch("wingsdesk.server.config.desktop_tools", return_value={}), mock.patch("shutil.which", return_value=None):
             self.assertEqual(da.read_status("claude")["state"], "missing")
             self.assertFalse(da.sign_out("claude"))
         with mock.patch.object(da, "_run", side_effect=da.subprocess.TimeoutExpired("claude", 1)):
@@ -266,6 +266,30 @@ class Window(Fakes):
             def check(d):
                 sign_in.assert_called_once_with("claude")
             self.run_window([cancel, accept, check])
+
+    def test_long_account_and_large_font_on_narrow_screen(self):
+        email = "w" * 95 + "@example.invalid"
+
+        def narrow(d):
+            font = d.font()
+            font.setPixelSize(22)
+            d.setFont(font)
+            d.resize(300, 230)
+            d.show_status("claude", dict(state="in", account=email, detail="Max plan"),
+                          "Sign-out could not be confirmed.")
+
+        def check(d):
+            self.assertIn(email, d.rows["claude"][0].text())
+            self.assertEqual(d.scroll.horizontalScrollBar().maximum(), 0)
+            self.assertGreater(d.scroll.verticalScrollBar().maximum(), 0)
+            for text, enter, leave in d.rows.values():
+                self.assertGreaterEqual(text.height(), text.heightForWidth(text.width()))
+                self.assertGreaterEqual(enter.width(), enter.sizeHint().width())
+                self.assertGreaterEqual(leave.width(), leave.sizeHint().width())
+                self.assertLess(text.geometry().bottom(), enter.y())
+            self.assertGreater(d.findChild(self.widgets.QDialogButtonBox).y(), d.scroll.y())
+
+        self.run_window([narrow, check])
 
     def test_close_while_checking_does_not_block(self):
         with mock.patch.object(da, "read_status", side_effect=lambda p: time.sleep(1.5)):

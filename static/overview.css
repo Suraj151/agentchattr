@@ -1,10 +1,10 @@
 #overview-toggle, #approvals-toggle, #agent-overview button, #agent-overview select, #approvals-dialog button {
-    background: var(--bg-input); color: var(--text-on-accent); border: 1px solid var(--border-strong);
+    background: var(--bg-input); color: var(--text-strong); border: 1px solid var(--border-strong);
     border-radius: 8px; padding: 6px 10px; font: inherit; cursor: pointer;
 }
 #overview-toggle, #approvals-toggle { font-size: 13px; flex: none; }
-#overview-toggle:hover, #approvals-toggle:hover, #agent-overview button:hover, #approvals-dialog button:hover { background: var(--accent); }
-#approvals-toggle.ov-pending { background: var(--warning); color: #1a1a1a; border-color: var(--warning); font-weight: 600; }
+#overview-toggle:hover, #approvals-toggle:hover, #agent-overview button:hover, #approvals-dialog button:hover { background: var(--accent); color: var(--text-on-accent); }
+#approvals-toggle.ov-pending { background: var(--warning); color: var(--bg-header); border-color: var(--warning); font-weight: 600; }
 #agent-overview, #approvals-dialog {
     margin: auto; border-radius: 18px; border: 1px solid var(--border-strong);
     color: var(--text-muted); background: var(--bg-header); width: min(760px, 94vw);
@@ -32,13 +32,6 @@
 @media (max-width: 620px) {
     #overview-toggle { font-size: 12px; padding: 5px; }
     #agent-overview { max-height: 90dvh; }
-}
-/* Keep header controls inside the mobile viewport so the modal centers on screen. */
-@media (max-width: 620px) {
-    header { flex-wrap: wrap; gap: 8px; padding: 8px; }
-    .header-left { max-width: 100%; flex-wrap: wrap; overflow-wrap: anywhere; }
-    .header-right { width: 100%; flex-wrap: wrap; gap: 6px; }
-    #agent-status:not(:empty) { flex-basis: 100%; max-width: 100%; }
 }
 
 .ov-alert:not([hidden]) {
@@ -98,24 +91,27 @@
 
 .ov-settings .ov-line {flex-direction:column;align-items:stretch;gap:4px}
 .ov-settings .ov-line select {max-width:100%;width:100%}
-.ov-settings .ov-policy {color:var(--text-on-accent);margin:8px 0}
+.ov-settings .ov-policy {color:var(--text-strong);margin:8px 0}
 
-#agent-status .status-pill.ov-terminal {border-color:#ffcc61;background:#352b17;opacity:1}
-#agent-status .ov-terminal .status-dot {background:#ffcc61;animation:none}
+/* Waiting on the user; must be readable as text on every theme. */
+body { --wait: #ffcc61; }
+html[data-theme="light"] body { --wait: var(--warning); }
+#agent-status .status-pill.ov-terminal {border-color:var(--wait);background:color-mix(in srgb, var(--wait) 16%, var(--bg-header))}
+#agent-status .ov-terminal .status-dot {background:var(--wait);animation:none}
 #agent-status .ov-terminal .status-label, .ov-agent .ov-terminal,
-.ov-row[data-state=approval], .ov-row[data-state=approval] strong {color:#ffcc61}
-.ov-row[data-state=approval]::before {background:#ffcc61}
+.ov-row[data-state=approval], .ov-row[data-state=approval] strong {color:var(--wait)}
+.ov-row[data-state=approval]::before {background:var(--wait)}
 .ov-row[data-state=approval] span {font-weight:600}
 
 #agent-status .status-pill:not(.pending) .status-dot {background: var(--text-dim); transition: none}
 #agent-status .status-pill.working .status-dot {background: var(--success)}
-#agent-status .status-pill.ov-terminal .status-dot {background: #ffcc61}
+#agent-status .status-pill.ov-terminal .status-dot {background: var(--wait)}
 #agent-status .status-pill.ov-problem .status-dot,
 :is(.ov-row,.ov-name):is([data-state=limited],[data-state=signin],[data-state=billing],[data-state=failed],[data-state=context_full],[data-state=question])::before {
     background: var(--danger); animation: none;
 }
 .ov-row:is([data-state=limited],[data-state=signin],[data-state=billing],[data-state=failed],[data-state=context_full],[data-state=question]) span {
-    color: var(--danger); font-weight: 600;
+    color: var(--error-color); font-weight: 600;
 }
 
 #ov-pair.needs-pair { background:#ffda85; color:#2b210e; border-color:#d69b30; }
@@ -144,7 +140,7 @@
 .ov-pick[hidden] { display: none; }
 #ov-search {
     width: 100%; box-sizing: border-box; padding: 8px 10px; border-radius: 8px; font: inherit;
-    background: var(--bg-input); color: var(--text-on-accent); border: 1px solid var(--border-strong);
+    background: var(--bg-input); color: var(--text-strong); border: 1px solid var(--border-strong);
 }
 #ov-picklist { display: flex; flex-direction: column; gap: 2px; max-height: 168px; overflow-y: auto; contain: content; }
 #agent-overview .ov-pickitem {
@@ -152,7 +148,7 @@
     padding: 5px 8px; border-radius: 7px; border-color: transparent; background: transparent; color: var(--text-muted);
 }
 #agent-overview .ov-pickitem[aria-selected="true"] { background: var(--accent-soft); border-color: var(--accent); }
-#agent-overview .ov-pickitem:hover { background: var(--accent-hover); }
+#agent-overview .ov-pickitem:hover { background: var(--accent-hover); color: var(--text-strong); }
 .ov-pickitem > span:last-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; opacity: .8; }
 .ov-pickdot { width: 8px; height: 8px; border-radius: 50%; background: var(--text); opacity: .5; }
 .ov-pickitem[data-state="working"] .ov-pickdot { background: var(--success); opacity: 1; }

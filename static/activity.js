@@ -144,7 +144,7 @@
         bar.append(row);
         const summary = document.createElement('div');
         summary.className = 'activity-summary';
-        summary.textContent = entries.length > 1 ? summaryText(entries) : '';
+        summary.textContent = summary.title = entries.length > 1 ? summaryText(entries) : '';
         summary.hidden = entries.length <= 1;
         bar.append(summary);
         if (expanded && entries.length > shown.length) {

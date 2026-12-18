@@ -5,7 +5,7 @@ import unittest
 import urllib.error
 from pathlib import Path
 
-import desktop_ui as du
+from wingsdesk.desktop import ui as du
 
 URL = "http://127.0.0.1:8300/?desktop=1"
 PAGE = b'<script>window.__SESSION_TOKEN__="0123456789abcdef0123456789abcdef";</script>'
@@ -184,7 +184,7 @@ class ClientTests(unittest.TestCase):
 
 class NotifyTests(unittest.TestCase):
     def test_quiet_prevents_banners_and_does_not_replay(self):
-        import desktop_ui
+        from wingsdesk.desktop import ui as desktop_ui
         n = desktop_ui.Notifier()
         n.quiet = True
         snap = desktop_ui.parse_overview([dict(name="claude", state="approval")])
@@ -194,6 +194,13 @@ class NotifyTests(unittest.TestCase):
         n.changes(desktop_ui.parse_overview([]))
         self.assertTrue(n.changes(snap))
         self.assertEqual(n.target, "claude")
+
+    def test_simultaneous_alerts_share_one_banner(self):
+        notifier = du.Notifier()
+        waiting = du.parse_overview([dict(name=f"agent-{i}", state="approval") for i in range(50)])
+        self.assertEqual(notifier.changes(waiting), ["50 agents need attention. Open Agents to review."])
+        self.assertEqual(notifier.target, "agent-0")
+        self.assertEqual(notifier.changes(waiting), [])
 
     def test_notifies_once_per_new_wait(self):
         n = du.Notifier()
@@ -379,7 +386,7 @@ class ApiTests(unittest.TestCase):
 
     def test_api_surface_is_minimal(self):
         public = sorted(n for n in dir(du.DesktopApi) if not n.startswith("_"))
-        self.assertEqual(public, ["notifications", "open_in_editor", "request_compact", "request_permissions", "request_stop", "request_switch", "review_account", "status"])
+        self.assertEqual(public, ["appearance_changed", "notifications", "open_in_editor", "request_compact", "request_permissions", "request_stop", "request_switch", "review_account", "status"])
 
 
 if __name__ == "__main__":

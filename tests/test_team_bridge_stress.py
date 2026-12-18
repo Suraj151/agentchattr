@@ -11,8 +11,8 @@ import weakref
 import httpx
 from fastapi import FastAPI
 
-import team_bridge
-from team_service import create_app
+from wingsdesk.team import bridge as team_bridge
+from wingsdesk.team.service import create_app
 
 
 class PollTransport(httpx.ASGITransport):

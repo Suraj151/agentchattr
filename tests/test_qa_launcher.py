@@ -19,7 +19,7 @@ sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(ROOT / "qa"))
 from fake_server import free_port  # noqa: E402
 
-import desktop  # noqa: E402
+from wingsdesk.desktop import main as desktop  # noqa: E402
 
 LIVE_PORTS = {8300, 8200, 8201}
 
@@ -46,7 +46,7 @@ class InstanceLock(unittest.TestCase):
         d = Path(tempfile.mkdtemp(prefix="acqa-lock-"))
         code = textwrap.dedent(f"""
             import sys, time; sys.path.insert(0, {str(ROOT)!r})
-            import desktop; from pathlib import Path
+            from wingsdesk.desktop import main as desktop; from pathlib import Path
             with desktop.Instance(Path({str(d)!r})) as i:
                 print('locked', flush=True); time.sleep(60)
         """)
@@ -110,9 +110,9 @@ class RelativeDataDir(unittest.TestCase):
         code = textwrap.dedent(f"""
             import os, sys; sys.path.insert(0, {str(ROOT)!r})
             os.chdir({elsewhere!r})
-            from config_loader import apply_cli_overrides, load_config
+            from wingsdesk.server.config import apply_cli_overrides, load_config
             apply_cli_overrides(['desktop.py', '--data-dir', 'reldata'])
-            import desktop; desktop.normalize_room_env()
+            from wingsdesk.desktop import main as desktop; desktop.normalize_room_env()
             parent = load_config()['server']['data_dir']
             os.chdir({str(ROOT)!r})          # what Popen(cwd=ROOT) does for run.py
             child = load_config()['server']['data_dir']

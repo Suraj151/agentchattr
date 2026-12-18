@@ -10,8 +10,8 @@ import unittest
 from unittest.mock import patch
 
 import uvicorn
-from team_service import create_app
-from team_bridge import Connection
+from wingsdesk.team.service import create_app
+from wingsdesk.team.bridge import Connection
 
 
 @unittest.skipUnless(shutil.which("openssl"), "OpenSSL required")

@@ -9,8 +9,8 @@ import threading
 import unittest
 from unittest.mock import Mock, patch
 
-import desktop as d
-import install_desktop as install
+from wingsdesk.desktop import main as d
+from wingsdesk.desktop import installer as install
 
 
 class LauncherTests(unittest.TestCase):
@@ -40,13 +40,13 @@ class LauncherTests(unittest.TestCase):
 
     def test_crash_releases_lock(self):
         cmd = [sys.executable, "-c",
-               "import desktop,os,sys,pathlib; lock=desktop.Instance(pathlib.Path(sys.argv[1]));"
+               "import os,sys,pathlib; from wingsdesk.desktop import main as desktop; lock=desktop.Instance(pathlib.Path(sys.argv[1]));"
                "assert lock.__enter__(); os._exit(0)", str(self.root)]
         subprocess.run(cmd, check=True, cwd=d.ROOT, timeout=10)
         with d.Instance(self.root) as new:
             self.assertIsNotNone(new)
 
-    @patch("desktop.http.client.HTTPConnection")
+    @patch("wingsdesk.desktop.main.http.client.HTTPConnection")
     def test_no_redirect_or_wrong_application(self, connection):
         response = connection.return_value.getresponse.return_value
         response.headers.get_content_type.return_value = "text/html"
@@ -59,25 +59,25 @@ class LauncherTests(unittest.TestCase):
         self.assertFalse(d.is_chat(8300))
         self.assertEqual(connection.return_value.close.call_count, 3)
 
-    @patch("desktop.subprocess.Popen")
+    @patch("wingsdesk.desktop.main.subprocess.Popen")
     def test_never_stops_attached_server(self, popen):
-        with patch("desktop.listening", return_value=True), patch("desktop.is_chat", return_value=True):
+        with patch("wingsdesk.desktop.main.listening", return_value=True), patch("wingsdesk.desktop.main.is_chat", return_value=True):
             self.server.start()
             self.server.close()
         popen.assert_not_called()
         self.assertIsNone(self.server.child)
 
-    @patch("desktop.subprocess.Popen")
+    @patch("wingsdesk.desktop.main.subprocess.Popen")
     def test_conflicts(self, popen):
         for active in [{8300}, {8200}, {8201}, {8300, 8200}]:
-            with patch("desktop.listening", side_effect=active.__contains__), \
-                    patch("desktop.is_chat", return_value=len(active)>1), \
+            with patch("wingsdesk.desktop.main.listening", side_effect=active.__contains__), \
+                    patch("wingsdesk.desktop.main.is_chat", return_value=len(active)>1), \
                     self.assertRaises(d.StartupError):
                 self.server.start()
         popen.assert_not_called()
 
-    @patch("desktop.listening", return_value=False)
-    @patch("desktop.subprocess.Popen")
+    @patch("wingsdesk.desktop.main.listening", return_value=False)
+    @patch("wingsdesk.desktop.main.subprocess.Popen")
     def test_start_timeout_and_forced_cleanup(self, popen, _):
         child = popen.return_value
         child.poll.return_value = None
@@ -90,8 +90,8 @@ class LauncherTests(unittest.TestCase):
         child.kill.assert_called_once()
         self.assertEqual(popen.call_args.kwargs["stdout"], subprocess.DEVNULL)
 
-    @patch("desktop.listening", return_value=False)
-    @patch("desktop.subprocess.Popen")
+    @patch("wingsdesk.desktop.main.listening", return_value=False)
+    @patch("wingsdesk.desktop.main.subprocess.Popen")
     def test_child_crash(self, popen, _):
         popen.return_value.poll.return_value = 4
         popen.return_value.returncode = 4
@@ -106,7 +106,7 @@ class LauncherTests(unittest.TestCase):
         app.stop.side_effect = lambda: seq.append("ui")
         browser = Mock()
         browser.start.side_effect = RuntimeError("GUI failed")
-        with patch.dict(sys.modules, {"webview": browser, "desktop_ui": Mock(build=Mock(return_value=app))}), \
+        with patch.dict(sys.modules, {"webview": browser}), patch("wingsdesk.desktop.ui.build", return_value=app), \
                 patch.object(self.server, "start"), \
                 patch.object(self.server, "close", side_effect=lambda: seq.append("server")), \
                 self.assertRaisesRegex(RuntimeError, "GUI failed"):

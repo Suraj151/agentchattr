@@ -5,10 +5,10 @@ from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import Mock, patch
 
-import app
-from jobs import JobStore
-from rules import RuleStore
-from schedules import ScheduleStore, compute_next_run
+from wingsdesk.server import app
+from wingsdesk.server.jobs import JobStore
+from wingsdesk.server.rules import RuleStore
+from wingsdesk.server.schedules import ScheduleStore, compute_next_run
 
 
 class WorkflowTests(unittest.TestCase):
@@ -17,7 +17,7 @@ class WorkflowTests(unittest.TestCase):
         self.addCleanup(directory.cleanup)
         self.path = str(Path(directory.name) / "data.json")
 
-    @patch("schedules.time.time", return_value=1000)
+    @patch("wingsdesk.server.schedules.time.time", return_value=1000)
     def test_due_boundary_and_exactly_one_delivery(self, clock):
         schedules = ScheduleStore(self.path)
         schedules.create("review", ["a", "b"], "design", one_shot=True, send_at=1060)
@@ -31,7 +31,7 @@ class WorkflowTests(unittest.TestCase):
         chat.add.assert_called_once_with("user", "@a @b review", channel="design")
         self.assertEqual(ScheduleStore(self.path).list_all(), [])
 
-    @patch("schedules.time.time", return_value=1000)
+    @patch("wingsdesk.server.schedules.time.time", return_value=1000)
     def test_pause_reload_resume_missed_intervals(self, clock):
         schedules = ScheduleStore(self.path)
         key = schedules.create("check", ["a"], interval_seconds=300)["id"]
@@ -46,7 +46,7 @@ class WorkflowTests(unittest.TestCase):
         chat.add.assert_called_once()
         self.assertEqual(ScheduleStore(self.path).get(key)["next_run"], 5300)
 
-    @patch("schedules.time.time", return_value=1000)
+    @patch("wingsdesk.server.schedules.time.time", return_value=1000)
     def test_failed_send_remains_due(self, clock):
         schedules = ScheduleStore(self.path)
         schedules.create("check", ["a"], one_shot=True, send_at=1100)

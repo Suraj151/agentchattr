@@ -9,7 +9,7 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
-import desktop_tests as dt
+from wingsdesk.desktop import test_runs as dt
 
 
 @unittest.skipUnless(os.name == "posix", "Process group cleanup requires POSIX")
@@ -36,6 +36,13 @@ class LocalTests(unittest.TestCase):
         while not check() and time.monotonic() < deadline:
             time.sleep(.03)
         self.assertTrue(check(), self.runner.snapshot()[-1][1])
+
+    def test_display_handles_long_lines_and_many_lines(self):
+        self.assertEqual(dt._display_log(b"normal\n"), "normal\n")
+        self.assertLessEqual(len(dt._display_log(b"a" * dt.LOG_BYTES)), 2049)
+        tail = dt._display_log(b"old\n" * 9000 + b"latest")
+        self.assertTrue(tail.endswith("latest"))
+        self.assertLessEqual(len(tail.splitlines()), 1001)
 
     def test_fifo_rerun_and_log_bound(self):
         script = self.fixture("print('A' * 100000)\nprint('last line')")
@@ -99,13 +106,14 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 from qtpy import QtWidgets as W
-import desktop_tests as dt
+from wingsdesk.desktop import test_runs as dt
 app = W.QApplication([])
 folder = Path(sys.argv[1])
 ui = SimpleNamespace()
 with patch.object(dt, 'projects', return_value=[folder]):
     dt.show_tests(ui, None)
     dialog = ui._tests_dialog
+    assert dialog.width() <= dialog.screen().availableGeometry().width()
     def wait(check):
         end = time.monotonic() + 8
         while not check() and time.monotonic() < end:

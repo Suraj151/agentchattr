@@ -69,4 +69,4 @@ if ! is_server_running; then
     done
 fi
 
-.venv/bin/python wrapper_api.py "$1"
+.venv/bin/python -m wingsdesk.agents.wrapper_api "$1"

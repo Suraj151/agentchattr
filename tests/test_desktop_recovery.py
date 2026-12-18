@@ -8,9 +8,9 @@ import unittest
 from pathlib import Path
 from unittest.mock import Mock, patch
 
-import desktop as d
-import desktop_rooms as rooms
-import claude_permission_hook as hook
+from wingsdesk.desktop import main as d
+from wingsdesk.desktop import rooms
+from wingsdesk.approvals import claude_permission_hook as hook
 
 
 class Lifecycle(unittest.TestCase):
@@ -118,7 +118,8 @@ class Review(unittest.TestCase):
 
 class Broker(unittest.IsolatedAsyncioTestCase):
     async def test_private_review_only_for_capable_hook(self):
-        import httpx, owner_panel as op
+        import httpx
+        from wingsdesk.approvals import owner_panel as op
         async with httpx.AsyncClient(transport=httpx.ASGITransport(app=op.create_panel("fixture", 3)),base_url=op.ORIGIN) as c:
             headers = {"Origin": op.ORIGIN}
             session = await c.post("/pair", headers=headers, json={"code":"fixture"})

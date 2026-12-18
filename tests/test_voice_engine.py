@@ -4,7 +4,7 @@ from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
 
-import voice_engine as voice
+from wingsdesk.server import voice_engine as voice
 
 
 class Audio:

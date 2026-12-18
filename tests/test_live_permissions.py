@@ -3,8 +3,8 @@ import unittest
 from pathlib import Path
 from unittest.mock import Mock, patch
 
-import codex_live_permissions as codex
-import desktop_compact as actions
+from wingsdesk.approvals import codex_live_permissions as codex
+from wingsdesk.desktop import compact as actions
 
 MENU = """Update Model Permissions
   1. Ask for approval     Workspace
@@ -28,12 +28,12 @@ class LiveTests(unittest.TestCase):
         self.assertFalse(codex.menu_open("› ready"))
 
     def test_full_warning_never_accepted(self):
-        with patch("desktop_compact.send_slash", return_value="sent"), \
-                patch("wrapper_unix._owned_pane", return_value="%7"), \
-                patch("codex_live_permissions.time.sleep"), \
-                patch("codex_live_permissions.subprocess.check_output", side_effect=[
+        with patch("wingsdesk.desktop.compact.send_slash", return_value="sent"), \
+                patch("wingsdesk.agents.wrapper_unix._owned_pane", return_value="%7"), \
+                patch("wingsdesk.approvals.codex_live_permissions.time.sleep"), \
+                patch("wingsdesk.approvals.codex_live_permissions.subprocess.check_output", side_effect=[
                     b"codex 0 0", MENU.encode(), b"codex 0 0", MENU.encode(), b"codex 0 0", WARNING.encode()]), \
-                patch("codex_live_permissions.subprocess.run") as run:
+                patch("wingsdesk.approvals.codex_live_permissions.subprocess.run") as run:
             self.assertEqual(codex.apply_mode(b"owner", "full"), "confirm")
             run.assert_called_once_with(["tmux", "send-keys", "-t", "%7", "-l", "3"], check=True, timeout=.75)
 
@@ -83,7 +83,7 @@ class DesktopConfirmationTests(unittest.TestCase):
 
     def test_changed_session_or_screen_never_receives_keys(self):
         for valid, second in [(False, FULL_WARNING), (True, MENU)]:
-            with patch("wrapper_unix._owned_pane", return_value="%7"), \
+            with patch("wingsdesk.agents.wrapper_unix._owned_pane", return_value="%7"), \
                     patch.object(codex.time, "sleep"), \
                     patch.object(codex.subprocess, "check_output", side_effect=[
                         b"codex 0 0", FULL_WARNING.encode(), b"codex 0 0", second.encode()]), \
@@ -93,7 +93,7 @@ class DesktopConfirmationTests(unittest.TestCase):
                 send.assert_not_called()
 
     def test_confirm_once_on_verified_warning(self):
-        with patch("wrapper_unix._owned_pane", return_value="%7"), \
+        with patch("wingsdesk.agents.wrapper_unix._owned_pane", return_value="%7"), \
                 patch.object(codex.time, "sleep"), \
                 patch.object(codex.subprocess, "check_output", side_effect=[
                     b"codex 0 0", FULL_WARNING.encode(), b"codex 0 0", FULL_WARNING.encode(),

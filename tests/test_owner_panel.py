@@ -2,7 +2,7 @@
 import asyncio
 import unittest
 import httpx
-from owner_panel import create_panel, ORIGIN
+from wingsdesk.approvals.owner_panel import create_panel, ORIGIN
 
 
 class OwnerTests(unittest.IsolatedAsyncioTestCase):

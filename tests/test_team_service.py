@@ -5,7 +5,7 @@ import unittest
 from unittest.mock import patch
 
 import httpx
-import team_service
+from wingsdesk.team import service as team_service
 
 
 class TeamTests(unittest.IsolatedAsyncioTestCase):
@@ -44,6 +44,25 @@ class TeamTests(unittest.IsolatedAsyncioTestCase):
         member = next(r.json() for r in responses if r.status_code == 200)
         for secret in [code, member["token"], self.app.state.owner_token]:
             self.assertNotIn(secret.encode(), self.db.read_bytes())
+
+    async def test_concurrent_messages_keep_separate_results_and_page_order(self):
+        def send(client, key, text):
+            return client.post("/messages", json={"client_id": key, "text": text})
+        await send(self.host, "existing", "unchanged")
+        replies = await asyncio.gather(
+            send(self.public, "no-auth", "private"),
+            send(self.host, "existing", "conflict"),
+            send(self.host, "blank", " "),
+            *(send(self.host, str(i), str(i)) for i in range(105)))
+        self.assertEqual([r.status_code for r in replies[:3]], [401, 409, 422])
+        self.assertTrue(all(r.status_code == 200 for r in replies[3:]))
+        first = (await self.host.get("/sync")).json()
+        self.assertTrue(first["more"])
+        second = (await self.host.get("/sync", params={"since": first["messages"][-1]["id"]})).json()
+        rows = first["messages"] + second["messages"]
+        self.assertEqual(len(rows), 106)
+        self.assertEqual({row["text"] for row in rows}, {"unchanged", *map(str, range(105))})
+        self.assertEqual([row["id"] for row in rows], sorted(set(row["id"] for row in rows)))
 
     async def test_resume(self):
         user = await self.join()
@@ -117,3 +136,32 @@ class TeamTests(unittest.IsolatedAsyncioTestCase):
         await user.put("/agents", json={"agents": ["codex"]})
         self.assertEqual((await user.post("/leave")).status_code, 200)
         self.assertFalse(self.app.state.published)
+
+    async def test_people_change_between_polls_returns_at_once(self):
+        user = await self.join()
+        mid = (await user.get("/sync")).json()["member_id"]
+        async def poll(people, wait=10):
+            return (await asyncio.wait_for(self.host.get(
+                "/sync", params={"wait": wait, "people": people}), 2)).json()
+        seen = (await self.host.get("/sync")).json()["people"]
+        for change in (lambda: user.put("/agents", json={"agents": ["codex"]}),
+                       lambda: self.host.post("/revoke", json={"member_id": mid}), self.join):
+            await change()
+            reply = await poll(seen)
+            self.assertNotEqual(reply["people"], seen)
+            seen = reply["people"]
+            # The new version waits again, so a client cannot spin.
+            with self.assertRaises(asyncio.TimeoutError):
+                await asyncio.wait_for(self.host.get("/sync", params={"wait": 10, "people": seen}), .2)
+        self.app = team_service.create_app(self.db)
+        self.host = self.client(self.host.headers["authorization"].split()[1])
+        self.assertNotEqual((await poll(seen))["people"], seen)
+
+    async def test_old_client_without_people_version_still_waits_and_wakes(self):
+        user = await self.join()
+        pending = asyncio.create_task(self.host.get("/sync?wait=10"))
+        await asyncio.sleep(.2)
+        self.assertFalse(pending.done())
+        await user.put("/agents", json={"agents": ["codex"]})
+        roster = (await asyncio.wait_for(pending, 2)).json()["members"]
+        self.assertIn(["codex"], [m["agents"] for m in roster])

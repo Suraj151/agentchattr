@@ -6,7 +6,9 @@
         if (text != null) node.textContent = text;
         return node;
     };
-    const toggle = make('button', 'Search');
+    const toggle = make('button');
+    toggle.innerHTML = '<svg viewBox="0 0 16 16" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><circle cx="7" cy="7" r="4.6"/><path d="m10.5 10.5 3.6 3.6"/></svg><span>Search<i> messages</i></span>';
+    toggle.setAttribute('aria-label', 'Search messages');
     toggle.id = 'local-search-toggle';
     toggle.type = 'button';
     toggle.className = 'settings-btn';

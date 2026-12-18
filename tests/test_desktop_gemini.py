@@ -3,10 +3,10 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-import config_loader
-import desktop_agents
-import launch_settings as settings
-import overview
+from wingsdesk.server import config as config_loader
+from wingsdesk.desktop import agents as desktop_agents
+from wingsdesk.agents import launch_settings as settings
+from wingsdesk.agents import overview
 
 
 class GeminiDesktop(unittest.TestCase):
@@ -54,7 +54,7 @@ class GeminiDesktop(unittest.TestCase):
     def test_no_codex_access(self):
         (self.data / "desktop-pairing.json").write_text('{"chat_access":true}')
         self.assertEqual(settings.room_chat_args(self.data,self.data/"desktop-room","gemini"), [])
-        with patch("codex_overview.snapshot") as snap, patch("approvals.pending") as pending:
+        with patch("wingsdesk.agents.codex_overview.snapshot") as snap, patch("wingsdesk.approvals.requests.pending") as pending:
             row = overview.collect(self.cfg, self.instances, {"gemini-2":{"available":True,"busy":True}})["agents"][0]
             self.assertEqual((row["provider"], row["state"]), ("gemini","active"))
             snap.assert_not_called()

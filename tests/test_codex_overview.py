@@ -17,7 +17,7 @@ class CodexOverviewTests(unittest.TestCase):
     def setUp(self):
         self.home = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
         self.enterContext(patch.dict(os.environ, {"CODEX_HOME": str(self.home)}))
-        import codex_overview
+        from wingsdesk.agents import codex_overview
         self.overview = codex_overview
         self.cwd = self.home / "room"
         self.cwd.mkdir()

@@ -8,7 +8,7 @@ ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-import claude_permission_hook as h
+from wingsdesk.approvals import claude_permission_hook as h
 
 TOKEN = "sk-" + "A" * 40
 
@@ -86,7 +86,9 @@ class PermissionHookTests(unittest.TestCase):
     def test_wait_fits_between_panel_deadline_and_hook_timeout(self):
         # The hook must outlive the panel's 5-minute decision window, and the CLI's hook
         # timeout must outlive the hook, so an unanswered request always falls back to the terminal.
-        import inspect, owner_panel, owner_setup
+        import inspect
+        from wingsdesk.approvals import owner_panel
+        from wingsdesk.approvals import owner_setup
         panel = inspect.signature(owner_panel.create_panel).parameters["timeout"].default
         self.assertEqual(panel, 300)
         self.assertGreater(h.WAIT_SECONDS, panel)
@@ -132,7 +134,7 @@ class PermissionHookTests(unittest.TestCase):
     def test_real_panel_unpaired_defers(self):
         try:
             from fastapi.testclient import TestClient
-            import owner_panel
+            from wingsdesk.approvals import owner_panel
         except Exception as e:  # pragma: no cover
             self.skipTest(f"panel deps missing: {e}")
         client = TestClient(owner_panel.create_panel("code", timeout=1), base_url=owner_panel.ORIGIN)

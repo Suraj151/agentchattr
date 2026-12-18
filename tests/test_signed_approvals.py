@@ -6,8 +6,8 @@ from pathlib import Path
 
 import httpx
 
-from owner_panel import ORIGIN, create_panel
-from owner_setup import setup
+from wingsdesk.approvals.owner_panel import ORIGIN, create_panel
+from wingsdesk.approvals.owner_setup import setup
 
 
 class SignedRequests(unittest.IsolatedAsyncioTestCase):

@@ -5,7 +5,7 @@ from pathlib import Path
 import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from registry import RuntimeRegistry  # noqa: E402
+from wingsdesk.server.registry import RuntimeRegistry  # noqa: E402
 
 
 class RenameChain(unittest.TestCase):
@@ -17,7 +17,7 @@ class RenameChain(unittest.TestCase):
             agent = reg.register("codex")
             reg.deregister(agent["name"], reclaimable=True)
             wake = agent["registered_at"] + 60
-            with patch("registry.time.time", return_value=wake):
+            with patch("wingsdesk.server.registry.time.time", return_value=wake):
                 reg.resolve_token(agent["token"])
             self.assertEqual(reg.get_all()[agent["name"]]["registered_at"], wake)
             self.assertEqual(reg.resolve_token(agent["token"])["registered_at"], wake)

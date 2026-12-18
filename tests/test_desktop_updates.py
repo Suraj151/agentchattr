@@ -3,7 +3,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
-import desktop_updates as updates
+from wingsdesk.desktop import updates
 
 
 class UpdateTests(unittest.TestCase):

@@ -5,7 +5,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-import launch_settings as ls
+from wingsdesk.agents import launch_settings as ls
 
 
 class LaunchTests(unittest.TestCase):

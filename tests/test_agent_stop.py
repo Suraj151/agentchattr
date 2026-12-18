@@ -4,7 +4,7 @@ import tempfile
 import unittest
 from unittest.mock import Mock
 
-import desktop_agents as agents
+from wingsdesk.desktop import agents
 
 
 class StopTests(unittest.TestCase):
@@ -74,7 +74,7 @@ class StopTests(unittest.TestCase):
     def test_menu_and_top_bar_use_same_confirmation(self):
         from qtpy import QtCore, QtWidgets
         from types import SimpleNamespace
-        from desktop_ui import DesktopApi
+        from wingsdesk.desktop.ui import DesktopApi
         app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
         menu = QtWidgets.QMenu()
         url = 'http://127.0.0.1:8300'

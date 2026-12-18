@@ -33,7 +33,7 @@ window.HostVoice = (() => {
         release(r);
         mic().classList.remove('recording');
         mic().setAttribute('aria-pressed', 'false');
-        status('Transcribing on the room host… Tap mic to cancel.');
+        status('Writing down what you said… Tap the mic to cancel.');
         r.timer = setTimeout(() => cancel('Transcription timed out. Try a shorter recording.'), 45000);
         try {
             const response = await fetch('/api/voice', {
@@ -58,7 +58,7 @@ window.HostVoice = (() => {
     }
     async function start() {
         if (!window.isSecureContext || !navigator.mediaDevices?.getUserMedia)
-            return status('Microphone access requires HTTPS or localhost. You can also use keyboard dictation.');
+            return status('The microphone only works on the room’s own computer or a secure (https) address. You can also use keyboard dictation.');
         if (!sessionStorage.getItem('voice-host-ok')) {
             if (!confirm('Send up to 60 seconds of microphone audio to ' + location.host +
                 ' for English transcription? Audio is processed in memory. Review the draft before sending.')) return;

@@ -219,6 +219,7 @@ function init() {
     setupDragDrop();
     setupPaste();
     setupScroll();
+    setupPanelRoom();
     setupSettingsKeys();
     setupKeyboardShortcuts();
     RulesPanel.init();
@@ -323,7 +324,7 @@ function decorateText(root) {
             const el = document.createElement(name ? 'span' : 'a');
             el.textContent = match;
             if (name) {
-                const color = mentionColor(name);
+                const color = readableColor(mentionColor(name));
                 el.className = 'mention';
                 el.setAttribute('style', 'color: ' + color);
             } else if (url) {
@@ -632,6 +633,7 @@ function renderHistoryBatch() {
             container.classList.remove('loading-history');
         }
         historyLoading = false;
+        updateEmptyChat();
         finishLiveDuringHistory();
         soundEnabled = true;
         setHistoryIndicator(false);
@@ -712,7 +714,7 @@ function handleServerEvent(event) {
             if (senderEl && senderEl.textContent === event.old_name) {
 
                 senderEl.textContent = event.new_name;
-                senderEl.style.color = newColor;
+                senderEl.style.color = readableColor(newColor);
                 // Update bubble accent color
                 const bubble = el.querySelector('.chat-bubble');
                 if (bubble) bubble.style.setProperty('--bubble-color', newColor);
@@ -745,7 +747,7 @@ function handleServerEvent(event) {
             if (joinText && joinText.textContent === event.old_name) {
 
                 joinText.textContent = event.new_name;
-                joinText.style.color = newColor;
+                joinText.style.color = readableColor(newColor);
                 const joinDot = el.querySelector('.join-dot');
                 if (joinDot) joinDot.style.background = newColor;
             }
@@ -896,6 +898,15 @@ function handleServerEvent(event) {
     }
 }
 
+const UNSENT = 'Reconnecting. Your message has not been sent.';
+
+function showConnectionLost(lost) {
+    const notice = document.getElementById('connection-notice');
+    if (notice) notice.hidden = !lost;
+    const status = document.getElementById('attachment-status');
+    if (!lost && status?.textContent === UNSENT) status.textContent = 'Connected again. Press Send to send your message.';
+}
+
 function connectWebSocket() {
     if (liveAnchor && liveAnchor.isConnected) liveAnchor.remove();
     liveAnchor = null;
@@ -915,6 +926,7 @@ function connectWebSocket() {
             clearTimeout(reconnectTimer);
             reconnectTimer = null;
         }
+        showConnectionLost(false);
     };
 
     ws.onmessage = (e) => handleServerEvent(JSON.parse(e.data));
@@ -936,6 +948,7 @@ function connectWebSocket() {
         pendingHistory = [];
         pendingLiveEvents = [];
         setHistoryIndicator(true);
+        showConnectionLost(true);
         reconnectTimer = setTimeout(connectWebSocket, 2000);
     };
 
@@ -1079,11 +1092,11 @@ function appendMessage(msg, options = {}) {
     if (msg.type === 'join' || msg.type === 'leave') {
         el.classList.add('join-msg');
         const color = getColor(msg.sender);
-        el.innerHTML = `<span class="join-dot" style="background: ${color}"></span><span class="join-text"><strong style="color: ${color}">${escapeHtml(msg.sender)}</strong> ${msg.type === 'join' ? 'joined' : 'left'}</span>`;
+        el.innerHTML = `<span class="join-dot" style="background: ${color}"></span><span class="join-text"><strong style="color: ${readableColor(color)}">${escapeHtml(msg.sender)}</strong> ${msg.type === 'join' ? 'joined' : 'left'}</span>`;
     } else if (msg.type === 'summary') {
         el.classList.add('summary-msg');
         const color = getColor(msg.sender);
-        el.innerHTML = `<div class="summary-card"><span class="summary-pill">Summary</span><span class="summary-author" style="color: ${color}">${escapeHtml(msg.sender)}</span><div class="summary-text">${escapeHtml(msg.text)}</div></div>`;
+        el.innerHTML = `<div class="summary-card"><span class="summary-pill">Summary</span><span class="summary-author" style="color: ${readableColor(color)}">${escapeHtml(msg.sender)}</span><div class="summary-text">${escapeHtml(msg.text)}</div></div>`;
     } else if (msg.type === 'job_proposal') {
         el.classList.add('proposal-msg');
         const meta = msg.metadata || {};
@@ -1099,7 +1112,7 @@ function appendMessage(msg, options = {}) {
             <div class="proposal-card ${isPending ? '' : 'proposal-resolved'}">
                 <div class="proposal-header">
                     <span class="proposal-pill">Job Proposal</span>
-                    <span class="proposal-author" style="color: ${color}">${escapeHtml(msg.sender)}</span>
+                    <span class="proposal-author" style="color: ${readableColor(color)}">${escapeHtml(msg.sender)}</span>
                 </div>
                 <div class="proposal-title">${title}</div>
                 ${body ? `<div class="proposal-body">${body}</div>` : ''}
@@ -1125,7 +1138,7 @@ function appendMessage(msg, options = {}) {
             <div class="proposal-card rule-proposal-card ${isPending ? '' : 'proposal-resolved'}">
                 <div class="proposal-header">
                     <span class="proposal-pill rule-proposal-pill">Rule Proposal</span>
-                    <span class="proposal-author" style="color: ${color}">${escapeHtml(msg.sender)}</span>
+                    <span class="proposal-author" style="color: ${readableColor(color)}">${escapeHtml(msg.sender)}</span>
                 </div>
                 <div class="rule-proposal-text">${ruleText}</div>
                 ${isPending ? `
@@ -1205,7 +1218,7 @@ function appendMessage(msg, options = {}) {
         const rolePillHtml = !isSelf ? `<button class="${roleClass}" onclick="showBubbleRolePicker(this, '${escapeHtml(msg.sender)}')" title="${senderRole ? escapeHtml(senderRole) : 'Set role'}">${senderRole || 'choose a role'}</button>` : '';
         const choicesHtml = msg.type === 'decision' && Array.isArray(msg.metadata?.choices)
             ? '<div class="decision-choices"></div>' : '';
-        el.innerHTML = `<div class="todo-strip"></div>${isSelf ? '' : avatarHtml}<div class="chat-bubble" style="--bubble-color: ${senderColor}">${replyHtml}<div class="bubble-header"><span class="msg-sender" style="color: ${senderColor}">${escapeHtml(msg.sender)}</span>${rolePillHtml}<span class="msg-time">${msg.time || ''}</span><span class="msg-num">#${msg.id}</span></div><div class="msg-text">${textHtml}</div>${choicesHtml}${attachmentsHtml}<button class="convert-job-pill" onclick="startJobFromMessage(${msg.id}); event.stopPropagation();" title="Convert to job">convert to job</button><button class="bubble-copy" onclick="copyMessage(${msg.id}, event)" title="Copy message"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg></button></div><div class="msg-actions"><button class="reply-btn" onclick="startReply(${msg.id}, event)">reply</button><button class="todo-hint" onclick="todoCycle(${msg.id}); event.stopPropagation();">${statusLabel}</button><button class="delete-btn" onclick="deleteClick(${msg.id}, event)" title="Delete">del</button></div>`;
+        el.innerHTML = `<div class="todo-strip"></div>${isSelf ? '' : avatarHtml}<div class="chat-bubble" style="--bubble-color: ${senderColor}">${replyHtml}<div class="bubble-header"><span class="msg-sender" style="color: ${readableColor(senderColor)}">${escapeHtml(msg.sender)}</span>${rolePillHtml}<span class="msg-time">${msg.time || ''}</span><span class="msg-num">#${msg.id}</span></div><div class="msg-text">${textHtml}</div>${choicesHtml}${attachmentsHtml}<button class="convert-job-pill" onclick="startJobFromMessage(${msg.id}); event.stopPropagation();" title="Convert to job">convert to job</button><button class="bubble-copy" onclick="copyMessage(${msg.id}, event)" title="Copy message"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg></button></div><div class="msg-actions"><button class="reply-btn" onclick="startReply(${msg.id}, event)">reply</button><button class="todo-hint" onclick="todoCycle(${msg.id}); event.stopPropagation();">${statusLabel}</button><button class="delete-btn" onclick="deleteClick(${msg.id}, event)" title="Delete">del</button></div>`;
         window.linkEditorRefs?.(el.querySelector('.msg-text'), msg.sender);
         if (choicesHtml) renderQuestion(el.querySelector('.decision-choices'), msg);
         if (todoStatus) el.classList.add('msg-todo', `msg-todo-${todoStatus}`);
@@ -1284,6 +1297,13 @@ function getColor(sender) {
     return 'var(--user-color)';
 }
 
+// Agent and accent colours are picked for fills. As text they are mixed towards the theme's
+// strongest text colour, so a name stays readable on every theme (see --ink-mix in desktop.css).
+function readableColor(color) {
+    return `color-mix(in srgb, ${color || 'var(--text-dim)'} var(--ink-mix, 50%), var(--text-strong))`;
+}
+window.readableColor = readableColor;
+
 function mentionColor(name) {
     const lower = name.toLowerCase();
     if (lower === 'both' || lower === 'all') return 'var(--accent)';
@@ -1344,13 +1364,11 @@ function footerEl() {
 function repositionScrollAnchor() {
     const anchor = document.getElementById('scroll-anchor');
     if (!anchor) return;
-    const footer = footerEl();
-    if (footer) {
-        anchor.style.bottom = (footer.offsetHeight + 12) + 'px';
-    }
     const timeline = document.getElementById('timeline');
     if (timeline) {
         const rect = timeline.getBoundingClientRect();
+        // From the chat's own edge: the agent list under the composer counts too.
+        anchor.style.bottom = (window.innerHeight - rect.bottom + 12) + 'px';
         anchor.style.left = (rect.left + rect.width / 2) + 'px';
     }
 }
@@ -1377,7 +1395,7 @@ function recolorMessages() {
         if (!sender) continue;
         const name = sender.textContent.trim();
         const color = getColor(name);
-        sender.style.color = color;
+        sender.style.color = readableColor(color);
         // Update bubble color
         const bubble = el.querySelector('.chat-bubble');
         if (bubble) bubble.style.setProperty('--bubble-color', color);
@@ -1554,6 +1572,14 @@ function buildStatusPills() {
         if (cfg.state === 'pending') pill.classList.add('pending');
         pill.id = `status-${name}`;
         pill.title = `@${name}`;  // Tooltip: canonical name for manual @-typing
+        pill.tabIndex = 0;
+        pill.setAttribute('role', 'button');
+        pill.setAttribute('aria-haspopup', 'dialog');
+        pill.addEventListener('keydown', (e) => {
+            if (e.key !== 'Enter' && e.key !== ' ') return;
+            e.preventDefault();
+            pill.click();
+        });
         pill.style.setProperty('--agent-color', colorOverrides[name] || cfg.color || '#4ade80');
         pill.innerHTML = `<span class="status-dot"></span><span class="status-label">${escapeHtml(cfg.label || name)}</span>`;
         // Left-click to toggle pill popover (rename + role + color)
@@ -1773,7 +1799,9 @@ function showPillPopover(pillEl, opts) {
     const customInput = popover.querySelector('.pill-popover-custom-input');
 
     const closePopover = () => {
+        const back = popover.contains(document.activeElement) && pillEl?.isConnected;
         popover.remove();
+        if (back) pillEl.focus({ preventScroll: true });
         document.removeEventListener('click', outsideClickHandler, true);
         if (opts.mode === 'pending') {
             _nameModalActive = false;
@@ -1802,6 +1830,9 @@ function showPillPopover(pillEl, opts) {
         popover.appendChild(stop);
     }
 
+    popover.addEventListener('keydown', (e) => {
+        if (e.key === 'Escape' && !e.defaultPrevented) { e.preventDefault(); closePopover(); }
+    });
     confirmBtn.addEventListener('click', () => {
         const label = inputEl.value.trim();
         if (!label) return;
@@ -1921,7 +1952,7 @@ function showPillPopover(pillEl, opts) {
 
     if (pillEl) {
         const rect = pillEl.getBoundingClientRect();
-        const popoverWidth = 280;
+        const popoverWidth = popover.offsetWidth;
         let left;
         // If pill is in the right half of the screen, align popover's right edge to pill's right edge
         if (rect.right + popoverWidth - rect.width > window.innerWidth - 12) {
@@ -1931,7 +1962,7 @@ function showPillPopover(pillEl, opts) {
         }
         // Final clamp to keep on screen
         left = Math.max(12, Math.min(left, window.innerWidth - popoverWidth - 12));
-        popover.style.top = `${rect.bottom + 8}px`;
+        popover.style.top = `${Math.max(12, Math.min(rect.bottom + 8, window.innerHeight - popover.offsetHeight - 12))}px`;
         popover.style.left = `${left}px`;
     } else {
         popover.style.top = '50%';
@@ -2029,6 +2060,11 @@ function showBubbleRolePicker(btn, agentName) {
             picker.style.left = 'auto';
             picker.style.right = '0';
         }
+        // A short window has no room above or below: slide it back inside the chat.
+        const top = document.getElementById('timeline').getBoundingClientRect().top;
+        const placed = picker.getBoundingClientRect();
+        if (placed.top < top) picker.style.marginTop = picker.style.top === 'auto' ? '' : (top - placed.top) + 'px';
+        if (placed.top < top && picker.style.top === 'auto') picker.style.marginBottom = (placed.top - top) + 'px';
     });
 
     // Close on outside click (next tick to avoid catching the current click)
@@ -2129,6 +2165,7 @@ function renderStatusPill(pill) {
 }
 
 function updateStatus(data) {
+    updateUnreadNotice(data);
     for (const [name, info] of Object.entries(data)) {
         if (name === 'paused') continue;
         const pill = document.getElementById(`status-${name}`);
@@ -2149,6 +2186,29 @@ function updateStatus(data) {
             _syncBubbleRolePills(name);
         }
     }
+}
+
+/** One line per agent that has not read the owner's mention yet. */
+function updateUnreadNotice(data) {
+    const box = document.getElementById('unread-notice');
+    if (!box) return;
+    const lines = [];
+    for (const [name, info] of Object.entries(data)) {
+        if (name === 'paused' || !info.unread) continue;
+        const mins = Math.floor(info.unread.seconds / 60);
+        const label = info.label || name;
+        const wait = mins < 1 ? 'yet' : `for ${mins} min`;
+        lines.push(`${label} hasn't read your message #${info.unread.id} ${wait}. ` + (!info.available
+            ? 'It is offline.'
+            : info.busy
+                ? 'It is still working and will see it next.'
+                : 'It may have lost the chat connection. Reminding it automatically.'));
+    }
+    const text = lines.join('\n');
+    if (box.textContent === text) return;
+    box.textContent = text;
+    box.classList.toggle('hidden', !text);
+    if (text && autoScroll) scrollToBottom();
 }
 
 function updateTyping(agent, active) {
@@ -2174,7 +2234,7 @@ function applySettings(data) {
     }
     if (data.subtitle !== undefined) {
         const subEl = document.getElementById('room-subtitle');
-        if (subEl) subEl.textContent = data.subtitle;
+        if (subEl) subEl.textContent = subEl.title = data.subtitle;
         const subInput = document.getElementById('setting-subtitle');
         if (subInput) subInput.value = data.subtitle;
     }
@@ -2363,15 +2423,43 @@ function setupSettingsKeys() {
 
 // --- Toast notifications ---
 
+/** The shared stack for short messages. It sits above the composer, and above an open dialog. */
+function toastStack() {
+    let box = document.getElementById('toasts');
+    if (!box) {
+        box = document.createElement('div');
+        box.id = 'toasts';
+        box.setAttribute('role', 'status');
+        if ('popover' in box) box.popover = 'manual';
+        document.body.appendChild(box);
+    }
+    const area = document.getElementById('timeline')?.getBoundingClientRect();
+    if (area) {
+        box.style.bottom = Math.max(12, Math.min(window.innerHeight / 2, window.innerHeight - area.bottom + 12)) + 'px';
+        box.style.left = area.left + 'px';
+        box.style.right = Math.max(0, window.innerWidth - area.right) + 'px';
+    }
+    if (box.popover === 'manual') {
+        try { if (box.matches(':popover-open')) box.hidePopover(); box.showPopover(); } catch (_) { /* plain fixed box */ }
+    }
+    return box;
+}
+window.toastStack = toastStack;
+
 function showToast(message, type = 'info') {
     const toast = document.createElement('div');
     toast.className = `toast toast--${type}`;
     toast.textContent = message;
-    document.body.appendChild(toast);
+    const stack = toastStack();
+    while (stack.children.length > 3) stack.firstChild.remove();
+    stack.appendChild(toast);
     requestAnimationFrame(() => toast.classList.add('toast--visible'));
     setTimeout(() => {
         toast.classList.remove('toast--visible');
-        setTimeout(() => toast.remove(), 300);
+        setTimeout(() => {
+            toast.remove();
+            if (!stack.children.length) stack.hidePopover?.();
+        }, 300);
     }, 4000);
 }
 
@@ -2476,11 +2564,13 @@ function setupKeyboardShortcuts() {
 function showSlashHint(text) {
     const input = document.getElementById('input');
     if (!input) return;
-    const original = input.placeholder;
+    // Keep the real placeholder once: a second hint within 3 s used to leave the first one there for good.
+    input.dataset.placeholder ??= input.placeholder;
     input.placeholder = text;
     input.classList.add('slash-hint-active');
-    setTimeout(() => {
-        input.placeholder = original;
+    clearTimeout(showSlashHint.timer);
+    showSlashHint.timer = setTimeout(() => {
+        input.placeholder = input.dataset.placeholder;
         input.classList.remove('slash-hint-active');
     }, 3000);
 }
@@ -2527,7 +2617,7 @@ function updateSlashMenu(text) {
     }
 
     menu.innerHTML = '';
-    slashMenuIndex = Math.min(slashMenuIndex, matches.length - 1);
+    slashMenuIndex = slashMenuVisible ? Math.min(slashMenuIndex, matches.length - 1) : 0;
 
     matches.forEach((item, i) => {
         const row = document.createElement('div');
@@ -2615,7 +2705,7 @@ function updateMentionMenu() {
     }
 
     menu.innerHTML = '';
-    mentionMenuIndex = Math.min(mentionMenuIndex, matches.length - 1);
+    mentionMenuIndex = mentionMenuVisible ? Math.min(mentionMenuIndex, matches.length - 1) : 0;
 
     matches.forEach((item, i) => {
         const row = document.createElement('div');
@@ -2670,12 +2760,14 @@ function setupInput() {
                 e.preventDefault();
                 mentionMenuIndex = (mentionMenuIndex - 1 + items.length) % items.length;
                 items.forEach((el, i) => el.classList.toggle('active', i === mentionMenuIndex));
+                items[mentionMenuIndex]?.scrollIntoView({ block: 'nearest' });
                 return;
             }
             if (e.key === 'ArrowDown') {
                 e.preventDefault();
                 mentionMenuIndex = (mentionMenuIndex + 1) % items.length;
                 items.forEach((el, i) => el.classList.toggle('active', i === mentionMenuIndex));
+                items[mentionMenuIndex]?.scrollIntoView({ block: 'nearest' });
                 return;
             }
             if (e.key === 'Tab' || (e.key === 'Enter' && !e.shiftKey)) {
@@ -2699,12 +2791,14 @@ function setupInput() {
                 e.preventDefault();
                 slashMenuIndex = (slashMenuIndex - 1 + items.length) % items.length;
                 items.forEach((el, i) => el.classList.toggle('active', i === slashMenuIndex));
+                items[slashMenuIndex]?.scrollIntoView({ block: 'nearest' });
                 return;
             }
             if (e.key === 'ArrowDown') {
                 e.preventDefault();
                 slashMenuIndex = (slashMenuIndex + 1) % items.length;
                 items.forEach((el, i) => el.classList.toggle('active', i === slashMenuIndex));
+                items[slashMenuIndex]?.scrollIntoView({ block: 'nearest' });
                 return;
             }
             if (e.key === 'Tab' || (e.key === 'Enter' && !e.shiftKey)) {
@@ -2750,6 +2844,12 @@ function setupInput() {
         updateSchedulePopoverState();
     }
     input.addEventListener('input', onInputChange);
+    // Moving on to another control closes the suggestion lists instead of leaving them over the chat.
+    input.addEventListener('blur', () => {
+        document.getElementById('slash-menu').classList.add('hidden');
+        document.getElementById('mention-menu').classList.add('hidden');
+        slashMenuVisible = mentionMenuVisible = false;
+    });
     // Voice typing doesn't always fire 'input' — catch with additional events
     input.addEventListener('compositionend', onInputChange);
     input.addEventListener('change', onInputChange);
@@ -2786,7 +2886,7 @@ function sendMessage() {
 
     if (channelUploads > 0 || (!text && pendingAttachments.length === 0)) return;
     if (!ws || ws.readyState !== WebSocket.OPEN) {
-        document.getElementById('attachment-status').textContent = 'Reconnecting. Your message has not been sent.';
+        document.getElementById('attachment-status').textContent = UNSENT;
         return;
     }
     if (/^\/(status|usage|compact|stop|exit|switch)\b/i.test(text)) {
@@ -2845,6 +2945,9 @@ function sendMessage() {
     if (ws && ws.readyState === WebSocket.OPEN) {
         ws.send(JSON.stringify(payload));
     }
+    // Show the message just sent, even when older messages were being read.
+    autoScroll = true;
+    scrollToBottom();
 
     input.value = '';
     restartVoiceAfterEdit();
@@ -2968,9 +3071,14 @@ function setupScroll() {
         if (event.deltaY < 0) autoScroll = false;
     }, { passive: true });
 
+    let lastTop = 0;
     timeline.addEventListener('scroll', () => {
         const distFromBottom = timeline.scrollHeight - timeline.scrollTop - timeline.clientHeight;
-        autoScroll = distFromBottom < 60;
+        // Only moving up stops following. The smooth scroll down to a new tall message is also far from
+        // the bottom for a moment; treating that as reading history lost the next message of a burst.
+        if (distFromBottom < 60) autoScroll = true;
+        else if (timeline.scrollTop < lastTop - 1) autoScroll = false;
+        lastTop = timeline.scrollTop;
 
         if (autoScroll) {
             unreadCount = 0;
@@ -2982,21 +3090,52 @@ function setupScroll() {
 
     // Keep pinned to bottom when content changes (e.g. images load)
     const resizeObserver = new ResizeObserver(() => {
+        requestAnimationFrame(updateEmptyChat);  // it changes the layout being observed
         if (autoScroll && !historyLoading) {
             scrollToBottom(true);
         }
     });
     resizeObserver.observe(messages);
+    // Activity and composer rows shrink the viewport without resizing the messages.
+    resizeObserver.observe(timeline);
 
     // Reposition scroll-anchor when window resizes or sidebars toggle
     window.addEventListener('resize', repositionScrollAnchor);
-    const contentArea = document.querySelector('.content-area');
-    if (contentArea) {
-        new ResizeObserver(repositionScrollAnchor).observe(contentArea);
-    }
+    new ResizeObserver(() => {
+        repositionScrollAnchor();
+    }).observe(timeline);
 
     // Support button label collapses via CSS overflow (grid column shrinks naturally).
     // No JS measurement needed.
+}
+
+/** A channel without messages says so instead of showing a blank page. */
+function updateEmptyChat() {
+    const note = document.getElementById('empty-chat');
+    if (note) note.hidden = historyLoading || document.getElementById('messages').offsetHeight > 0;
+}
+
+// Two side panels side by side can leave no room for the chat: opening one then closes the others.
+function setupPanelRoom() {
+    const close = {
+        'jobs-panel': () => toggleJobsPanel(),
+        'rules-panel': () => toggleRulesPanel(),
+        'changes-panel': () => window.Changes?.toggle(false),
+        'team-panel': () => window.Team?.toggle(false),
+    };
+    const watcher = new MutationObserver((records) => {
+        for (const { target, oldValue } of records) {
+            if (!/\bhidden\b/.test(oldValue || '') || target.classList.contains('hidden')) continue;
+            const open = Object.keys(close).map(id => document.getElementById(id))
+                .filter(p => p && p !== target && !p.classList.contains('hidden'));
+            const used = open.reduce((sum, p) => sum + p.offsetWidth, target.offsetWidth);
+            if (open.length && window.innerWidth - used < 340) open.forEach(p => close[p.id]());
+        }
+    });
+    for (const id of Object.keys(close)) {
+        const panel = document.getElementById(id);
+        if (panel) watcher.observe(panel, { attributes: true, attributeFilter: ['class'], attributeOldValue: true });
+    }
 }
 
 // --- Reply ---
@@ -3101,7 +3240,7 @@ function renderReplyPreview() {
     }
     const truncated = replyingTo.text.length > 100 ? replyingTo.text.slice(0, 100) + '...' : replyingTo.text;
     const color = getColor(replyingTo.sender);
-    container.innerHTML = `<span class="reply-preview-label">replying to</span> <span style="color: ${color}; font-weight: 600">${escapeHtml(replyingTo.sender)}</span>: ${escapeHtml(truncated)} <button class="dismiss-btn reply-cancel" onclick="cancelReply()">&times;</button>`;
+    container.innerHTML = `<span class="reply-preview-label">replying to</span> <span class="reply-preview-text"><span style="color: ${readableColor(color)}; font-weight: 600">${escapeHtml(replyingTo.sender)}</span>: ${escapeHtml(truncated)}</span> <button class="dismiss-btn reply-cancel" onclick="cancelReply()" title="Cancel reply" aria-label="Cancel reply">&times;</button>`;
 }
 
 function cancelReply() {
@@ -3418,7 +3557,8 @@ function renderTodosPanel() {
         const checkClass = status === 'done' ? 'todo-check done' : 'todo-check';
         const msgChannel = el.dataset.channel || 'general';
 
-        item.innerHTML = `<button class="${checkClass}" onclick="todoToggle(${id})">${check}</button><span class="msg-time" style="color:var(--accent);font-weight:600;margin-right:4px">#${msgChannel}</span> <span class="msg-time">${escapeHtml(time)}</span> <span class="msg-sender" style="color: ${senderColor}">${escapeHtml(sender)}</span> <span class="msg-text">${escapeHtml(text)}</span><button class="dismiss-btn danger" onclick="todoRemove(${id})" title="Remove from todos">&times;</button>`;
+        item.innerHTML = `<button class="${checkClass}" onclick="todoToggle(${id})" aria-label="${status === 'done' ? 'Mark as not done' : 'Mark as done'}" title="${status === 'done' ? 'Mark as not done' : 'Mark as done'}">${check}</button><span class="msg-time" style="color:var(--accent-text);font-weight:600;margin-right:4px">#${msgChannel}</span> <span class="msg-time">${escapeHtml(time)}</span> <span class="msg-sender" style="color: ${senderColor}">${escapeHtml(sender)}</span> <span class="msg-text">${escapeHtml(text)}</span><button class="dismiss-btn danger" onclick="todoRemove(${id})" title="Unpin" aria-label="Unpin">&times;</button>`;
+        item.querySelector('.msg-text').title = text.slice(0, 600);  // the row shows three lines
         item.addEventListener('click', (e) => {
             if (e.target.closest('button')) return;
             // Cross-channel pin: switch channel if needed
@@ -3641,7 +3781,7 @@ function openImageModal(url) {
         modal = document.createElement('div');
         modal.id = 'image-modal';
         modal.className = 'hidden';
-        modal.innerHTML = `<button class="modal-nav modal-prev" onclick="modalPrev(event)">&lsaquo;</button><img onclick="event.stopPropagation()"><button class="modal-nav modal-next" onclick="modalNext(event)">&rsaquo;</button><span class="modal-counter"></span>`;
+        modal.innerHTML = `<button class="modal-nav modal-prev" aria-label="Previous picture" onclick="modalPrev(event)">&lsaquo;</button><img onclick="event.stopPropagation()"><button class="modal-nav modal-next" aria-label="Next picture" onclick="modalNext(event)">&rsaquo;</button><span class="modal-counter"></span>`;
         modal.addEventListener('click', closeImageModal);
         document.body.appendChild(modal);
     }
@@ -4507,21 +4647,21 @@ function _helpCardDefs() {
             '<div class="hg-mock-row">' +
                 '<div class="hg-mock-pill hg-pill-available">' +
                     '<span class="hg-mock-dot" style="background:#f97316"></span>' +
-                    '<span style="color:#f97316">claude</span>' +
+                    '<span style="color:color-mix(in srgb, #f97316 50%, var(--text-strong))">claude</span>' +
                 '</div>' +
                 '<span class="hg-mock-label">Online</span>' +
             '</div>' +
             '<div class="hg-mock-row">' +
                 '<div class="hg-mock-pill hg-pill-working">' +
                     '<span class="hg-mock-dot" style="background:#4ade80"></span>' +
-                    '<span style="color:#34d399">codex</span>' +
+                    '<span style="color:color-mix(in srgb, #34d399 50%, var(--text-strong))">codex</span>' +
                 '</div>' +
                 '<span class="hg-mock-label">Working &mdash; spinning border</span>' +
             '</div>' +
             '<div class="hg-mock-row">' +
                 '<div class="hg-mock-pill hg-pill-offline">' +
                     '<span class="hg-mock-dot" style="background:#555"></span>' +
-                    '<span style="color:#555">gemini</span>' +
+                    '<span>gemini</span>' +
                 '</div>' +
                 '<span class="hg-mock-label">Offline</span>' +
             '</div>' +
@@ -4537,7 +4677,7 @@ function _helpCardDefs() {
             '<div class="hg-mock-message">' +
                 '<div class="hg-mock-avatar" style="background:#f97316"></div>' +
                 '<div class="hg-mock-msg-body">' +
-                    '<span class="hg-mock-sender" style="color:#f97316">claude</span>' +
+                    '<span class="hg-mock-sender" style="color:color-mix(in srgb, #f97316 50%, var(--text-strong))">claude</span>' +
                     '<span class="hg-mock-text">The auth module needs refactoring before we can add SSO support.</span>' +
                 '</div>' +
                 '<span class="hg-mock-convert-pill">convert to job</span>' +

@@ -5,7 +5,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from team_credentials import CredentialStore
+from wingsdesk.team.credentials import CredentialStore
 
 
 @unittest.skipUnless(os.name == "posix", "POSIX file permissions")
@@ -36,7 +36,7 @@ class CredentialTests(unittest.TestCase):
 
     def test_replace_failure_keeps_previous(self):
         self.store.save("https://team", "first")
-        with patch("team_credentials.os.replace", side_effect=OSError):
+        with patch("wingsdesk.team.credentials.os.replace", side_effect=OSError):
             with self.assertRaises(OSError):
                 self.store.save("https://team", "second")
         self.assertEqual(self.store.read()["token"], "first")
@@ -74,6 +74,6 @@ class CredentialTests(unittest.TestCase):
             self.store.save("https://team", "secret")
 
     def test_unsupported(self):
-        with patch("team_credentials.os.name", "nt"):
+        with patch("wingsdesk.team.credentials.os.name", "nt"):
             with self.assertRaises(OSError):
                 self.store.save("https://team", "secret")

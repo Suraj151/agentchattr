@@ -18,8 +18,9 @@
 
     /* --- Text --- */
     --text: #b8b8c8;
-    --text-dim: #6a6a80;
-    --text-system: #555570;
+    --text-dim: #9494ac;
+    --text-system: #9494ac;
+    --text-strong: #f0f0f5;  /* headings, and what coloured text is mixed towards to stay readable */
     --text-on-accent: #fff;
     --text-muted: #cfc8ea;
 
@@ -28,7 +29,7 @@
     --accent-soft: rgba(124, 58, 237, 0.15);
     --accent-hover: rgba(124, 58, 237, 0.2);
     --user-color: #a78bfa;
-    --system-color: #555570;
+    --system-color: #9494ac;
 
     --success: #34d399;
     --success-soft: rgba(52, 211, 153, 0.2);
@@ -37,6 +38,7 @@
     --danger: #ef4444;
     --danger-soft: rgba(239, 68, 68, 0.1);
     --error-color: #f87171;
+    --danger-fill: #c62828;  /* behind white text */
     --error-soft: rgba(248, 113, 113, 0.15);
 
     --warning: #fbbf24;
@@ -131,13 +133,19 @@ body.font-mono {
     font-family: 'Cascadia Code', 'JetBrains Mono', 'Fira Code', 'Consolas', monospace;
 }
 
-body.high-contrast {
-    --text-dim: #9a9ab0;
-    --text-system: #7a7a95;
-    --text-muted: #ddd6f5;
-    --border: #3a3a55;
-    --border-subtle: rgba(255, 255, 255, 0.10);
-    --bg-subtle: rgba(255, 255, 255, 0.06);
+/* Coloured text: the accent and agent colours are picked for fills, so as text they are mixed
+   towards the theme's strongest text colour (set per theme in desktop.css). */
+body {
+    --accent-text: color-mix(in srgb, var(--accent) var(--ink-mix, 50%), var(--text-strong));
+}
+::placeholder { color: var(--text-dim); opacity: 1; }
+
+html[data-theme] body.high-contrast {
+    --text-dim: var(--text);
+    --text-system: var(--text);
+    --text-muted: var(--text-strong);
+    --border: var(--border-strong);
+    --border-subtle: var(--white-12);
 }
 
 #app {
@@ -156,14 +164,18 @@ header {
     background: var(--bg-header);
     border-bottom: none;
     box-shadow: 0 1px 8px rgba(0, 0, 0, 0.3);
+    gap: 12px;
     flex-shrink: 0;
     z-index: 2;
 }
 
+/* The room name shortens and the agent row scrolls, so the buttons always stay on screen. */
 .header-left {
     display: flex;
     align-items: center;
     gap: 10px;
+    flex: 0 1 auto;
+    min-width: 0;
 }
 
 .header-logo {
@@ -181,7 +193,11 @@ header h1 {
     font-weight: 600;
     color: var(--text);
     margin: 0;
-    line-height: 1;
+    line-height: 1.2;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    min-width: 3em;
 }
 
 .discord-pill {
@@ -204,7 +220,10 @@ header h1 {
     white-space: nowrap;
 }
 
-.header-left:hover .discord-pill {
+.discord-pill { order: 3; }
+
+.header-left:hover .discord-pill,
+.discord-pill:focus-visible {
     opacity: 1;
     transform: translateX(0);
     pointer-events: auto;
@@ -219,19 +238,31 @@ header h1 {
     font-size: 12px;
     font-weight: 500;
     color: var(--text);
+    flex: 0 100 auto;  /* gives way before the room name does */
+    min-width: 0;
+    max-width: 32ch;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
 }
 
 .header-right {
     display: flex;
     align-items: center;
-    gap: 12px;
+    justify-content: flex-end;
+    gap: 8px;
+    flex: 1 1 0;
+    min-width: 0;
 }
+.header-right > button { flex: none; }
 
 #agent-status {
     display: flex;
     gap: 12px;
     overflow-x: auto;
-    max-width: 60vw;
+    flex: 0 1 auto;
+    min-width: 0;
+    padding: 4px 3px;  /* room for the ring around a working agent */
     scrollbar-width: none;
 }
 #agent-status::-webkit-scrollbar { display: none; }
@@ -248,7 +279,9 @@ header h1 {
     transition: background 0.2s, border-color 0.2s;
     cursor: pointer;
     flex-shrink: 0;
+    white-space: nowrap;
 }
+.status-label { max-width: 24ch; overflow: hidden; text-overflow: ellipsis; }
 
 .status-dot {
     width: 8px;
@@ -262,7 +295,7 @@ header h1 {
 .status-pill.offline .status-dot { background: #555; }
 
 .status-pill.offline {
-    opacity: 0.4;
+    color: var(--text-dim);
 }
 
 .status-pill.pending {
@@ -465,12 +498,29 @@ header h1 {
 }
 
 /* --- Toast notifications --- */
-.toast {
+/* One stack above the composer, so several messages never cover each other (chat.js places it). */
+#toasts {
     position: fixed;
-    bottom: 24px;
-    left: 50%;
-    transform: translateX(-50%) translateY(20px);
-    background: var(--bg-2, #1e1e2e);
+    inset: auto 0 24px;
+    width: auto;
+    height: auto;
+    margin: 0;
+    padding: 0 12px;
+    border: 0;
+    background: none;
+    overflow: visible;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 8px;
+    z-index: 9999;
+    pointer-events: none;
+}
+.toast {
+    transform: translateY(20px);
+    overflow-wrap: anywhere;
+    box-shadow: var(--shadow-md);
+    background: var(--bg-elevated);
     border: 1px solid var(--border);
     border-radius: var(--radius-md);
     color: var(--text);
@@ -481,10 +531,10 @@ header h1 {
     opacity: 0;
     transition: opacity 0.3s, transform 0.3s;
     pointer-events: none;
-    max-width: 500px;
+    max-width: min(500px, 100%);
     text-align: center;
 }
-.toast--visible { opacity: 1; transform: translateX(-50%) translateY(0); }
+.toast--visible { opacity: 1; transform: none; }
 .toast--success { border-color: #10a37f; }
 .toast--error { border-color: #ef4444; }
 
@@ -547,16 +597,37 @@ header h1 {
     background: var(--error-soft);
 }
 
+#connection-notice {
+    margin-bottom: 8px;
+    padding: 6px 10px;
+    border-left: 3px solid var(--warning);
+    background: var(--bg-subtle);
+    color: var(--text);
+    font-size: 13px;
+}
+#connection-notice[hidden] { display: none; }
+
 /* --- Content area (timeline + rules sidebar) --- */
 
 #content-area {
     display: flex;
     flex: 1;
     min-height: 0;
-    overflow: hidden;
+    position: relative;
+    /* clip, not hidden: focusing a field in a panel that is still sliding in would scroll the chat sideways */
+    overflow: clip;
 }
 
 /* --- Timeline --- */
+
+#empty-chat {
+    padding: 18vh 16px 0;
+    text-align: center;
+    color: var(--text-dim);
+    font-size: 13px;
+    line-height: 1.6;
+}
+#empty-chat[hidden] { display: none; }
 
 main#timeline {
     flex: 1;
@@ -774,7 +845,7 @@ main#timeline {
     line-height: 0;
 }
 
-.message:hover .bubble-copy { opacity: 0.5; }
+.message:hover .bubble-copy, .bubble-copy:focus-visible { opacity: 1; }
 .bubble-copy:hover { opacity: 1 !important; color: var(--text); background: var(--white-08); }
 .bubble-copy.copied { opacity: 1 !important; color: var(--online); }
 
@@ -788,9 +859,11 @@ main#timeline {
     flex-shrink: 0;
 }
 
-.message:hover .msg-actions {
+.message:hover .msg-actions,
+.msg-actions:focus-within {
     opacity: 1;
 }
+
 
 /* --- Todo strip --- */
 
@@ -812,7 +885,7 @@ main#timeline {
 }
 
 .message.msg-todo-done {
-    opacity: 0.6;
+    opacity: 0.8;
 }
 
 /* Hover hint — pin/reply buttons */
@@ -832,7 +905,7 @@ main#timeline {
 }
 
 .todo-hint:hover {
-    color: var(--accent);
+    color: var(--accent-text);
 }
 
 .message.msg-todo-todo .todo-hint {
@@ -908,7 +981,7 @@ main#timeline {
 
 .delete-radio.selected {
     border-color: var(--error-color);
-    background: var(--error-color);
+    background: var(--danger-fill);
     box-shadow: inset 0 0 0 3px var(--bg);
 }
 
@@ -962,7 +1035,7 @@ main#timeline {
 }
 
 .delete-bar-confirm {
-    background: var(--error-color);
+    background: var(--danger-fill);
     color: var(--text-on-accent);
     border: none;
     border-radius: var(--radius-md);
@@ -1015,7 +1088,7 @@ main#timeline {
     white-space: nowrap;
 }
 
-.reply-btn:hover { color: var(--accent); }
+.reply-btn:hover { color: var(--accent-text); }
 
 /* --- Reply preview bar (above input) --- */
 
@@ -1031,12 +1104,11 @@ main#timeline {
     font-size: 13px;
     color: var(--text-dim);
     white-space: nowrap;
-    overflow: hidden;
-    text-overflow: ellipsis;
 }
+.reply-preview-text { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 
 .reply-preview-label {
-    color: var(--accent);
+    color: var(--accent-text);
     font-weight: 600;
     font-size: 11px;
     text-transform: uppercase;
@@ -1072,7 +1144,7 @@ main#timeline {
 /* --- Clickable file paths --- */
 
 .file-link {
-    color: var(--accent);
+    color: var(--accent-text);
     text-decoration: none;
     border-bottom: 1px dotted var(--accent);
     cursor: pointer;
@@ -1088,7 +1160,7 @@ main#timeline {
 #pins-panel {
     background: var(--bg-header);
     border-bottom: 1px solid var(--border);
-    max-height: 300px;
+    max-height: min(300px, 40vh);
     overflow-y: auto;
     flex-shrink: 0;
     opacity: 1;
@@ -1101,6 +1173,7 @@ main#timeline {
     border-bottom: none;
     pointer-events: none;
     overflow: hidden;
+    visibility: hidden;  /* keep Tab out of it */
 }
 
 .pins-header {
@@ -1120,8 +1193,11 @@ main#timeline {
     font-size: 13px;
     line-height: 1.5;
     display: flex;
+    flex-wrap: wrap;
     align-items: baseline;
-    gap: 6px;
+    gap: 2px 6px;
+    position: relative;
+    padding-right: 40px;
     border-bottom: 1px solid var(--sb-card-border-color);
     cursor: pointer;
 }
@@ -1131,14 +1207,24 @@ main#timeline {
 .todo-item.todo-done .msg-text { text-decoration: line-through; }
 
 .todo-item .msg-sender { font-weight: 600; font-size: 12px; }
-.todo-item .msg-text { flex: 1; }
+.todo-item .msg-text {
+    flex: 1 1 200px;
+    min-width: 0;
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 3;
+    overflow: hidden;
+    overflow-wrap: anywhere;
+}
+
+.todo-item > .dismiss-btn { position: absolute; right: 12px; top: 6px; }
 
 .todo-check {
     background: none;
     border: none;
     cursor: pointer;
     font-size: 14px;
-    color: var(--accent);
+    color: var(--accent-text);
     padding: 0;
     flex-shrink: 0;
 }
@@ -1212,7 +1298,7 @@ main#timeline {
     white-space: nowrap;
     transition: background 0.15s, color 0.15s;
     position: relative;
-    max-width: 160px;
+    max-width: 200px;
 }
 
 .channel-tab.active {
@@ -1242,7 +1328,7 @@ main#timeline {
 
 .channel-unread-dot {
     background: var(--pending);
-    color: var(--text-on-accent);
+    color: #1a1006;
     font-size: 10px;
     font-weight: 700;
     min-width: 16px;
@@ -1320,13 +1406,11 @@ main#timeline {
     cursor: pointer;
     padding: 2px 6px;
     border-radius: var(--radius-md);
-    opacity: 0;
     transition: opacity 0.15s, color 0.15s;
     flex-shrink: 0;
 }
 
-#channel-bar:hover .channel-add { opacity: 1; }
-.channel-add:hover { color: var(--accent); }
+.channel-add:hover { color: var(--accent-text); }
 
 .channel-add.disabled {
     opacity: 0 !important;
@@ -1372,7 +1456,7 @@ main#timeline {
     border-radius: var(--radius-sm);
 }
 
-.channel-inline-create .confirm-btn { color: var(--accent); }
+.channel-inline-create .confirm-btn { color: var(--accent-text); }
 .channel-inline-create .confirm-btn:hover { background: var(--accent-soft); }
 .channel-inline-create .cancel-btn { color: var(--text-dim); }
 .channel-inline-create .cancel-btn:hover { background: var(--white-06); }
@@ -1391,7 +1475,7 @@ main#timeline {
 
 /* Hashtag styling in messages */
 .msg-hashtag {
-    color: var(--accent);
+    color: var(--accent-text);
     font-weight: 500;
     background: rgba(124, 58, 237, 0.1);
     padding: 1px 4px;
@@ -1452,6 +1536,7 @@ main#timeline {
     margin-right: calc(-1 * var(--panel-w));
     opacity: 0;
     pointer-events: none;
+    visibility: hidden;  /* keep Tab out of it */
 }
 
 /* --- Channel sidebar (Discord/Slack-style) --- */
@@ -1556,7 +1641,7 @@ main#timeline {
 
 .channel-sidebar-row-unread {
     background: var(--pending);
-    color: var(--text-on-accent);
+    color: #1a1006;
     font-size: 10px;
     font-weight: 700;
     min-width: 16px;
@@ -1578,7 +1663,8 @@ main#timeline {
     transition: opacity 0.12s;
 }
 
-.channel-sidebar-row:hover .channel-sidebar-row-actions {
+.channel-sidebar-row:hover .channel-sidebar-row-actions,
+.channel-sidebar-row-actions:focus-within {
     opacity: 1;
     pointer-events: auto;
 }
@@ -1671,7 +1757,6 @@ body.channels-in-sidebar #channel-bar {
     font-size: var(--sb-label-fs);
     font-weight: 400;
     color: var(--text-dim);
-    opacity: 0.7;
 }
 
 .rules-remind-btn {
@@ -1684,7 +1769,7 @@ body.channels-in-sidebar #channel-bar {
     cursor: pointer;
     border: 1px solid var(--accent);
     background: rgba(124, 58, 237, 0.1);
-    color: var(--accent);
+    color: var(--accent-text);
     transition: background 0.15s, color 0.15s;
 }
 
@@ -1701,7 +1786,6 @@ body.channels-in-sidebar #channel-bar {
     padding: 4px var(--sb-padding);
     font-size: var(--sb-meta-fs);
     color: var(--text-dim);
-    opacity: 0.6;
     font-style: italic;
     text-align: center;
 }
@@ -1755,7 +1839,7 @@ body.channels-in-sidebar #channel-bar {
 
 .rules-group-header.archived,
 .jobs-group-header.archived {
-    color: rgba(239, 68, 68, 0.5);
+    color: var(--error-color);
     border-bottom-color: var(--danger-soft);
 }
 
@@ -1782,13 +1866,13 @@ body.channels-in-sidebar #channel-bar {
 }
 
 .rules-group-header.empty-group,
-.jobs-group-header.empty-group { opacity: 0.8; }
+.jobs-group-header.empty-group { opacity: 1; }
 
 .rules-group-header.drop-target,
 .jobs-group-header.drop-target {
     background: rgba(109, 138, 235, 0.12);
     border-bottom-color: var(--accent);
-    color: var(--accent) !important;
+    color: var(--accent-text) !important;
     opacity: 1;
 }
 
@@ -1901,7 +1985,8 @@ body.channels-in-sidebar #channel-bar {
     flex-shrink: 0;
 }
 
-.rule-card:hover .rule-actions { opacity: 0.6; }
+.rule-card:hover .rule-actions,
+.rule-actions:focus-within { opacity: 1; }
 
 .rule-actions button {
     background: none;
@@ -2010,7 +2095,7 @@ body.channels-in-sidebar #channel-bar {
     top: -4px;
     right: -4px;
     background: var(--pending);
-    color: var(--text-on-accent);
+    color: #1a1006;
     font-size: 10px;
     font-weight: 700;
     min-width: 16px;
@@ -2040,7 +2125,6 @@ body.channels-in-sidebar #channel-bar {
 .msg-num {
     font-size: 11px;
     color: var(--text-dim);
-    opacity: 0.75;
     font-variant-numeric: tabular-nums;
 }
 .msg-num::before {
@@ -2073,7 +2157,7 @@ body.channels-in-sidebar #channel-bar {
 .msg-text p:first-child { margin-top: 0; }
 .msg-text p:last-child { margin-bottom: 0; }
 
-.msg-text strong { font-weight: 700; color: #f0f0f5; }
+.msg-text strong { font-weight: 700; color: var(--text-strong); }
 .msg-text em { font-style: italic; }
 
 .msg-text code {
@@ -2125,7 +2209,7 @@ body.channels-in-sidebar #channel-bar {
     margin: 6px 0 2px;
     font-size: 1em;
     font-weight: 700;
-    color: #f0f0f5;
+    color: var(--text-strong);
 }
 
 .msg-text h1 { font-size: 1.15em; }
@@ -2138,7 +2222,7 @@ body.channels-in-sidebar #channel-bar {
 }
 
 .msg-text a {
-    color: var(--accent);
+    color: var(--accent-text);
     text-decoration: none;
 }
 
@@ -2166,7 +2250,6 @@ body.channels-in-sidebar #channel-bar {
     justify-content: center;
     gap: 6px;
     padding: 2px 10px;
-    opacity: 0.5;
 }
 
 .join-dot {
@@ -2238,7 +2321,7 @@ body.channels-in-sidebar #channel-bar {
     padding: 2px 8px;
     border-radius: 10px;
     background: var(--accent-soft);
-    color: var(--accent);
+    color: var(--accent-text);
 }
 
 .proposal-author {
@@ -2295,7 +2378,7 @@ body.channels-in-sidebar #channel-bar {
     cursor: pointer;
     transition: color 0.15s, border-color 0.15s, background 0.15s;
 }
-.proposal-request-changes:hover { color: var(--accent); background: rgba(124, 58, 237, 0.08); }
+.proposal-request-changes:hover { color: var(--accent-text); background: rgba(124, 58, 237, 0.08); }
 
 .proposal-dismiss {
     background: none;
@@ -2406,6 +2489,18 @@ body.channels-in-sidebar #channel-bar {
 
 #typing-indicator.hidden { display: none; }
 
+#unread-notice {
+    margin: 4px 10px;
+    padding: 6px 10px;
+    border-left: 3px solid var(--warning, #e0a030);
+    background: var(--bg-subtle);
+    color: var(--text);
+    font-size: 12px;
+    white-space: pre-line;
+}
+
+#unread-notice.hidden { display: none; }
+
 .typing-name { font-weight: 600; }
 
 /* --- Scroll anchor --- */
@@ -2439,7 +2534,7 @@ body.channels-in-sidebar #channel-bar {
     position: absolute;
     top: -6px;
     right: -6px;
-    background: var(--error-color);
+    background: var(--danger-fill);
     color: var(--text-on-accent);
     font-size: 10px;
     font-weight: 700;
@@ -2603,9 +2698,10 @@ pre:hover .code-copy-btn { opacity: 1; }
     background: var(--bg-header);
     border: 1px solid var(--border);
     border-radius: var(--radius-xl);
-    padding: 28px 32px;
-    min-width: 320px;
-    max-width: 400px;
+    padding: clamp(16px, 5vw, 28px) clamp(16px, 5vw, 32px);
+    width: min(400px, calc(100vw - 24px));
+    max-height: calc(100vh - 24px);
+    overflow-y: auto;
     box-shadow: 0 8px 32px rgba(0, 0, 0, 0.5);
     animation: modal-slide-in 0.2s ease-out;
 }
@@ -2695,7 +2791,7 @@ pre:hover .code-copy-btn { opacity: 1; }
 }
 
 .agent-name-confirm {
-    background: var(--agent-color, var(--accent));
+    background: var(--accent);
     color: var(--text-on-accent);
 }
 
@@ -2794,18 +2890,16 @@ pre:hover .code-copy-btn { opacity: 1; }
 }
 
 .bubble-role.has-role {
-    opacity: 0.7;
     max-width: 120px;
     padding: 1px 6px;
     overflow: visible;
     order: 0;
     background: color-mix(in srgb, var(--bubble-color, var(--text-dim)) 15%, transparent);
-    color: var(--bubble-color, var(--text-dim));
+    color: color-mix(in srgb, var(--bubble-color, var(--text-dim)) var(--ink-mix, 50%), var(--text-strong));
 }
 
-.message:hover .bubble-role { opacity: 0.4; max-width: 120px; padding: 1px 6px; color: var(--bubble-color, var(--text-dim)); }
-.message:hover .bubble-role.has-role { opacity: 0.7; }
-.bubble-role:focus-visible { transition: none; opacity: 1; max-width: 120px; padding: 1px 6px; color: var(--bubble-color, var(--text-dim)); }
+.message:hover .bubble-role { opacity: 1; max-width: 120px; padding: 1px 6px; color: color-mix(in srgb, var(--bubble-color, var(--text-dim)) var(--ink-mix, 50%), var(--text-strong)); }
+.bubble-role:focus-visible { transition: none; opacity: 1; max-width: 120px; padding: 1px 6px; color: color-mix(in srgb, var(--bubble-color, var(--text-dim)) var(--ink-mix, 50%), var(--text-strong)); }
 .bubble-role:hover { opacity: 1 !important; background: color-mix(in srgb, var(--bubble-color, var(--text-dim)) 25%, transparent); }
 
 /* --- Bubble role picker popup --- */
@@ -2866,8 +2960,10 @@ pre:hover .code-copy-btn { opacity: 1; }
 .pill-popover {
     position: fixed;
     z-index: 1000;
-    min-width: 260px;
-    max-width: 320px;
+    box-sizing: border-box;
+    width: min(320px, calc(100vw - 24px));
+    max-height: calc(100vh - 24px);
+    overflow-y: auto;
     background: var(--bg-elevated, var(--bg-header));
     border: 1px solid var(--border);
     border-radius: var(--radius-lg);
@@ -2903,8 +2999,8 @@ pre:hover .code-copy-btn { opacity: 1; }
 }
 .pill-popover-input:focus { border-color: var(--accent); outline: none; }
 .pill-popover-confirm {
-    background: var(--agent-color, var(--accent));
-    color: var(--text-on-accent, #000);
+    background: var(--accent);
+    color: var(--text-on-accent);
     border: none;
     padding: 6px 14px;
     border-radius: var(--radius-md);
@@ -2936,7 +3032,7 @@ pre:hover .code-copy-btn { opacity: 1; }
     align-items: center;
     opacity: 0;
     margin-left: 2px;
-    color: #fff;
+    color: inherit;
     transition: opacity 0.15s, color 0.15s;
     cursor: pointer;
 }
@@ -3050,7 +3146,7 @@ pre:hover .code-copy-btn { opacity: 1; }
 /* --- Slash command hint --- */
 
 #input.slash-hint-active::placeholder {
-    color: var(--accent);
+    color: var(--accent-text);
     opacity: 0.7;
 }
 
@@ -3101,18 +3197,23 @@ footer {
     font-size: 12px;
     font-weight: 600;
     cursor: pointer;
+    flex: none;
+    max-width: 26ch;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
     transition: all 0.2s;
 }
 
 .mention-toggle:hover {
     border-color: var(--agent-color, var(--accent));
-    color: var(--agent-color, var(--accent));
+    color: color-mix(in srgb, var(--agent-color, var(--accent)) var(--ink-mix, 50%), var(--text-strong));
 }
 
 .mention-toggle.active {
     background: color-mix(in srgb, var(--agent-color, var(--accent)) 20%, transparent);
     border-color: var(--agent-color, var(--accent));
-    color: var(--agent-color, var(--accent));
+    color: color-mix(in srgb, var(--agent-color, var(--accent)) var(--ink-mix, 50%), var(--text-strong));
 }
 
 #attachments {
@@ -3173,7 +3274,7 @@ a.file-attachment:hover { border-color: var(--accent); }
     width: 18px;
     height: 18px;
     padding: 0;
-    background: var(--error-color);
+    background: var(--danger-fill);
     color: var(--text-on-accent);
     border: none;
     border-radius: var(--radius-full);
@@ -3202,6 +3303,9 @@ a.file-attachment:hover { border-color: var(--accent); }
     padding: 10px 0;
     white-space: nowrap;
     flex-shrink: 0;
+    max-width: 20ch;
+    overflow: hidden;
+    text-overflow: ellipsis;
 }
 
 #input {
@@ -3212,7 +3316,7 @@ a.file-attachment:hover { border-color: var(--accent); }
     color: var(--text);
     padding: 10px 14px;
     font-family: inherit;
-    font-size: 14px;
+    font-size: var(--app-font-size, 14px);
     resize: none;
     outline: none;
     min-height: 40px;
@@ -3231,6 +3335,8 @@ a.file-attachment:hover { border-color: var(--accent); }
 #input::placeholder {
     color: var(--text-dim);
 }
+/* A hint too long for a narrow window ends in dots instead of a half-visible second line. */
+#input:placeholder-shown { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 
 #mic {
     background: none;
@@ -3343,13 +3449,13 @@ a.file-attachment:hover { border-color: var(--accent); }
 
 .send-group.inactive #send,
 .send-group.inactive .send-clock {
-    background: color-mix(in srgb, var(--accent) 35%, var(--bg-header));
-    color: color-mix(in srgb, var(--text-on-accent) 40%, transparent);
+    background: color-mix(in srgb, var(--accent) 14%, var(--bg-header));
+    color: var(--text-dim);
     cursor: default;
 }
 .send-group.inactive #send:hover { opacity: 1; }
 .send-group.inactive .send-clock:hover {
-    background: color-mix(in srgb, var(--accent) 35%, var(--bg-header));
+    background: color-mix(in srgb, var(--accent) 14%, var(--bg-header));
 }
 
 /* Schedule popover */
@@ -3484,7 +3590,7 @@ a.file-attachment:hover { border-color: var(--accent); }
     transition: background 0.1s, color 0.1s;
 }
 .sched-num-btns button:last-child { border-bottom: none; }
-.sched-num-btns button:hover { background: var(--accent-hover); color: var(--accent); }
+.sched-num-btns button:hover { background: var(--accent-hover); color: var(--accent-text); }
 
 .sched-pop-check {
     display: flex;
@@ -3623,12 +3729,12 @@ a.file-attachment:hover { border-color: var(--accent); }
 
 .schedules-icon { flex-shrink: 0; opacity: 0.7; }
 .schedules-count { font-weight: 500; color: var(--text); font-size: 12px; }
-.schedules-next { font-size: 11px; opacity: 0.7; }
+.schedules-next { font-size: 11px; }
 .schedules-see-all {
     margin-left: auto;
     font-size: 11px;
     font-weight: 600;
-    color: var(--accent);
+    color: var(--accent-text);
     cursor: pointer;
     white-space: nowrap;
 }
@@ -3659,7 +3765,7 @@ a.file-attachment:hover { border-color: var(--accent); }
 
 .schedule-targets {
     font-weight: 600;
-    color: var(--accent);
+    color: var(--accent-text);
     flex-shrink: 0;
 }
 .schedule-prompt {
@@ -3745,7 +3851,7 @@ a.file-attachment:hover { border-color: var(--accent); }
     bottom: 100%;
     left: 16px;
     right: 16px;
-    max-height: 400px;
+    max-height: min(400px, 45vh);
     overflow-y: auto;
     background: var(--bg-header);
     border: 1px solid var(--border);
@@ -3773,7 +3879,7 @@ a.file-attachment:hover { border-color: var(--accent); }
 
 .slash-cmd {
     font-weight: 600;
-    color: var(--accent);
+    color: var(--accent-text);
     font-size: 13px;
     white-space: nowrap;
 }
@@ -3790,7 +3896,7 @@ a.file-attachment:hover { border-color: var(--accent); }
     bottom: 100%;
     left: 16px;
     right: 16px;
-    max-height: 260px;
+    max-height: min(260px, 45vh);
     overflow-y: auto;
     background: var(--bg-header);
     border: 1px solid var(--border);
@@ -3850,7 +3956,7 @@ a.file-attachment:hover { border-color: var(--accent); }
     border-radius: var(--radius-xl);
     font-size: 18px;
     font-weight: 600;
-    color: var(--accent);
+    color: var(--accent-text);
 }
 
 /* --- Scrollbar --- */
@@ -4010,7 +4116,7 @@ a.file-attachment:hover { border-color: var(--accent); }
     max-width: 300px;
     flex-shrink: 0;
     pointer-events: auto;
-    background: rgba(15, 15, 23, 0.97);
+    background: var(--bg-header);
     border: 1px solid var(--border, #2a2a3e);
     border-radius: 12px;
     padding: 14px 16px;
@@ -4018,7 +4124,7 @@ a.file-attachment:hover { border-color: var(--accent); }
     animation: hgCardIn 0.3s ease both;
 }
 .hg-card--light {
-    background: rgba(20, 20, 31, 0.95);
+    background: var(--bg-header);
 }
 .hg-card--wide {
     max-width: 320px;
@@ -4047,7 +4153,7 @@ a.file-attachment:hover { border-color: var(--accent); }
     max-width: 440px;
     max-height: 85vh;
     overflow-y: auto;
-    background: rgba(15, 15, 23, 0.98);
+    background: var(--bg-header);
     border: 1px solid var(--border, #2a2a3e);
     border-radius: 14px;
     box-shadow: 0 12px 48px rgba(0, 0, 0, 0.6);
@@ -4063,14 +4169,14 @@ a.file-attachment:hover { border-color: var(--accent); }
     align-items: center;
     justify-content: space-between;
     padding: 12px 16px;
-    background: rgba(15, 15, 23, 0.98);
+    background: var(--bg-header);
     border-bottom: 1px solid var(--border, #2a2a3e);
     z-index: 1;
 }
 .hg-modal-title {
     font-size: 13px;
     font-weight: 600;
-    color: #e0e0f0;
+    color: var(--text-strong);
 }
 .hg-modal-close {
     background: none;
@@ -4092,7 +4198,7 @@ a.file-attachment:hover { border-color: var(--accent); }
 .hg-module-title {
     font-size: 13px;
     font-weight: 600;
-    color: #e0e0f0;
+    color: var(--text-strong);
     margin-bottom: 6px;
     display: flex;
     align-items: baseline;
@@ -4102,7 +4208,6 @@ a.file-attachment:hover { border-color: var(--accent); }
     font-size: 10px;
     font-weight: 400;
     color: var(--text-dim, #6a6a80);
-    opacity: 0.7;
 }
 .hg-module-desc {
     font-size: 12px;
@@ -4113,7 +4218,7 @@ a.file-attachment:hover { border-color: var(--accent); }
 .hg-module-tip {
     font-size: 11px;
     line-height: 1.5;
-    color: rgba(106, 106, 128, 0.7);
+    color: var(--text-dim);
     margin: 8px 0 0;
 }
 .hg-module-tip strong { color: var(--text-dim); }
@@ -4171,7 +4276,7 @@ a.file-attachment:hover { border-color: var(--accent); }
 }
 @keyframes hgSpin { to { --border-angle: 360deg; } }
 
-.hg-pill-offline { opacity: 0.4; }
+.hg-pill-offline { color: var(--text-dim); }
 
 /* --- Jobs mockups --- */
 .hg-mock-message {
@@ -4214,7 +4319,7 @@ a.file-attachment:hover { border-color: var(--accent); }
     border: 1px solid rgba(124, 58, 237, 0.5);
     border-radius: 4px;
     font-size: 10px;
-    color: rgba(167, 139, 250, 0.9);
+    color: var(--accent-text);
     font-weight: 500;
     white-space: nowrap;
     animation: hgPillPulse 2.5s ease-in-out infinite;
@@ -4259,7 +4364,6 @@ a.file-attachment:hover { border-color: var(--accent); }
     font-size: 11px;
     font-weight: 400;
     color: var(--text-dim);
-    opacity: 0.7;
 }
 
 /* Job card mock */
@@ -4296,7 +4400,7 @@ a.file-attachment:hover { border-color: var(--accent); }
 }
 .hg-mock-toggle.active {
     background: var(--accent-soft);
-    color: var(--accent);
+    color: var(--accent-text);
 }
 .hg-toggle-open.active {
     background: var(--white-08);
@@ -4308,7 +4412,7 @@ a.file-attachment:hover { border-color: var(--accent); }
 }
 .hg-toggle-archived {
     background: rgba(239, 68, 68, 0.15);
-    color: var(--danger, #ef4444);
+    color: var(--error-color);
 }
 
 /* Rule card mock */
@@ -4363,7 +4467,7 @@ a.file-attachment:hover { border-color: var(--accent); }
     border-radius: 8px;
 }
 .hg-mock-session-icon {
-    color: var(--accent);
+    color: var(--accent-text);
     font-size: 12px;
     flex-shrink: 0;
 }
@@ -4426,7 +4530,7 @@ a.file-attachment:hover { border-color: var(--accent); }
 }
 .hg-mock-sched-entry .hg-sched-recur {
     font-size: 9px;
-    color: var(--accent);
+    color: var(--accent-text);
     background: var(--accent-soft);
     padding: 1px 5px;
     border-radius: 3px;
@@ -4450,7 +4554,7 @@ a.file-attachment:hover { border-color: var(--accent); }
 }
 .hg-mock-ch.active {
     background: var(--accent-soft);
-    color: var(--accent);
+    color: var(--accent-text);
 }
 .hg-mock-ch-add {
     font-size: 14px;
@@ -4465,8 +4569,11 @@ a.file-attachment:hover { border-color: var(--accent); }
     left: 50%;
     transform: translateX(-50%);
     z-index: 10002;
-    font-size: 10px;
-    color: rgba(150, 150, 170, 0.4);
+    font-size: 11px;
+    padding: 3px 10px;
+    border-radius: 99px;
+    background: #1a1a2e;
+    color: #fff;
     pointer-events: none;
     animation: hgFadeIn 0.5s ease 0.4s both;
 }
@@ -4479,7 +4586,7 @@ a.file-attachment:hover { border-color: var(--accent); }
 
 /* Question cards always require a deliberate send. */
 .decision-choice { width: 100%; overflow-wrap: anywhere; }
-.decision-choice[aria-pressed="true"] { border-color: var(--user-color); background: var(--accent-hover); color: var(--text-on-accent); }
+.decision-choice[aria-pressed="true"] { border-color: var(--user-color); background: var(--accent-hover); color: var(--text-strong); }
 .decision-choices :focus-visible { outline: 2px solid var(--user-color); outline-offset: 2px; }
 .decision-actions { display:flex; gap:10px; width:100%; justify-content:flex-end; align-items:center; font-size:12px; }
 .decision-send { flex:none; padding:8px 14px; background:var(--accent); color:var(--text-on-accent);
@@ -4487,3 +4594,37 @@ a.file-attachment:hover { border-color: var(--accent); }
 .decision-send:disabled { opacity:.5; cursor:default; }
 .decision-send:hover:enabled { filter:brightness(1.15); }
 .decision-resolved { overflow-wrap:anywhere; white-space:pre-wrap; }
+
+/* --- Narrow and short windows: keep room for the chat itself --- */
+
+@media (max-width: 1100px) {
+    /* The agent row gets its own line; the buttons sit under it. */
+    header { flex-wrap: wrap; gap: 6px 8px; padding: 8px; }
+    .header-left { flex: 1 1 100%; }
+    .header-right { flex: 1 1 100%; flex-wrap: wrap; justify-content: flex-start; gap: 6px; }
+    #agent-status:not(:empty) { flex: 1 1 100%; }
+}
+@media (max-width: 620px), (max-height: 680px) {
+    .input-hint { display: none; }
+    #app .ov-strip { max-height: 74px; }
+    footer { padding: 8px 12px; }
+}
+@media (max-width: 480px) {
+    /* Text box on its own full-width line, buttons below it. */
+    #input-row { flex-wrap: wrap; }
+    #input { order: -1; flex: 1 1 100%; }
+    #input-row .send-group { margin-left: auto; }
+}
+@media (max-width: 600px) {
+    /* Side panels cover the chat instead of squeezing it; the header button closes them. */
+    #app :is(#jobs-panel, #rules-panel):not(.hidden) {
+        position: absolute;
+        inset: 0;
+        width: 100% !important;
+        max-width: none;
+        z-index: 8;
+    }
+    :is(.jobs-grip, .rules-grip) { display: none; }
+    #app:has(:is(#jobs-panel, #rules-panel):not(.hidden)) :is(footer, .ov-strip) { display: none; }
+    #channel-sidebar { max-width: 40vw; }
+}

@@ -2,7 +2,7 @@ import asyncio
 import json
 import unittest
 from unittest.mock import AsyncMock, patch
-from channel_activity import Activity, detail, terminal_detail
+from wingsdesk.server.channel_activity import Activity, detail, terminal_detail
 
 
 class ChannelActivity(unittest.IsolatedAsyncioTestCase):
@@ -62,9 +62,9 @@ class ChannelActivity(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.a.rows["c"]["activity"],"waiting:limited")
 
     async def test_same_provider_cost(self):
-        import overview
+        from wingsdesk.agents import overview
         rows = {f"agent{i}": {"base":"codex","registered_at":444} for i in range(60)}
-        with patch("overview.read",return_value={}) as read, patch("overview.approvals.pending",return_value=None):
+        with patch("wingsdesk.agents.overview.read",return_value={}) as read, patch("wingsdesk.agents.overview.approvals.pending",return_value=None):
             out = overview.collect({"agents":{"codex":{"command":"codex"}}},rows,{})
             self.assertEqual(len(out["agents"]),60)
             self.assertEqual(out["agents"][0]["registered_at"],444)

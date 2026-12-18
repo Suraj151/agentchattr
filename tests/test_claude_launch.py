@@ -6,7 +6,7 @@ ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-import claude_launch as cl
+from wingsdesk.agents import claude_launch as cl
 
 MCP = ["--mcp-config", "/tmp/x/mcp.json", "--strict-mcp-config", "--append-system-prompt", "be brief"]
 

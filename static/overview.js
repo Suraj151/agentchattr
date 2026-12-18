@@ -122,6 +122,7 @@
             item.dataset.agent = a.name;
             item.dataset.state = needsYou(a) ? 'attention' : busy(a.state) ? 'working' : a.state;
             item.tabIndex = -1;
+            item.title = (a.label || a.name) + ' · ' + stateText(a);
             item.append(el('span', null, 'ov-pickdot'), el('strong', a.label || a.name),
                 el('span', [a.provider, stateText(a)].filter(Boolean).join(' · ')));
             item.onclick = () => { selected = a.name; rendered = ''; renderCards(); };
@@ -347,7 +348,7 @@
         box.append(head, el('small', ['@' + a.name, a.model, age(a.updated)].filter(Boolean).join(' · ')));
         if (alerts[a.state]) {
             const warning = el('div', stateText(a), 'ov-alert');
-            warning.append(el('p', a.state === 'question' ? 'An MCP server is waiting for an answer in the terminal.'
+            warning.append(el('p', a.state === 'question' ? 'One of this agent’s tools is waiting for your answer in the terminal.'
                 : 'Check the terminal for details before retrying.'));
             box.append(warning);
         }

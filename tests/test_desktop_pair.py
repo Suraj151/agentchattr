@@ -2,7 +2,7 @@ import asyncio
 import unittest
 from unittest.mock import AsyncMock, patch
 import httpx
-from owner_panel import ORIGIN, create_panel, desktop_auth
+from wingsdesk.approvals.owner_panel import ORIGIN, create_panel, desktop_auth
 
 
 class DesktopTests(unittest.IsolatedAsyncioTestCase):
@@ -47,7 +47,7 @@ class DesktopTests(unittest.IsolatedAsyncioTestCase):
         release.set()
         self.client.headers["X-Owner"] = (await task).json()["owner"]
         self.assertEqual((await self.client.get("/pending")).status_code, 200)
-        with patch("owner_panel.time") as clock:
+        with patch("wingsdesk.approvals.owner_panel.time") as clock:
             clock.monotonic.return_value = 10**12
             self.assertEqual((await self.client.get("/pending")).status_code, 403)
 
@@ -73,13 +73,13 @@ class DesktopTests(unittest.IsolatedAsyncioTestCase):
         self.auth.assert_awaited_once()
         self.assertEqual((await task).json(), {"decision":"defer"})
         self.assertEqual((await client.get("/pending", headers={"X-Owner":owner})).status_code, 200)
-        with patch("owner_panel.time") as clock:
+        with patch("wingsdesk.approvals.owner_panel.time") as clock:
             clock.monotonic.return_value = 10**12
             self.assertNotIn("reason", (await client.get("/pair-mode")).json())
 
     async def test_recover_after_missing_checkins(self):
         import time
-        with patch("owner_panel.time", wraps=time) as clock:
+        with patch("wingsdesk.approvals.owner_panel.time", wraps=time) as clock:
             start = time.monotonic()
             clock.monotonic.return_value = start
             old = {"X-Owner": (await self.pair()).json()["owner"]}
@@ -124,7 +124,7 @@ class DesktopTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_depart_reload_recover(self):
         import time
-        with patch("owner_panel.time", wraps=time) as clock:
+        with patch("wingsdesk.approvals.owner_panel.time", wraps=time) as clock:
             start = time.monotonic()
             clock.monotonic.return_value = start
             old = {"X-Owner": (await self.pair()).json()["owner"]}
@@ -180,7 +180,7 @@ class DesktopTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual((await client.post("/decide", headers=owner, json={})).status_code, 403)
 
     async def test_system_rejection(self):
-        with patch("owner_panel.asyncio.create_subprocess_exec", new_callable=AsyncMock) as launch:
+        with patch("wingsdesk.approvals.owner_panel.asyncio.create_subprocess_exec", new_callable=AsyncMock) as launch:
             launch.return_value.wait.return_value = 1
             self.assertFalse(await desktop_auth())
             self.assertEqual(launch.call_args.args[:3], ("/usr/bin/pkcheck", "--action-id", "org.agentchattr.pair"))
@@ -289,7 +289,7 @@ class HeldBeforePairingTests(unittest.IsolatedAsyncioTestCase):
     async def test_standby_expires_after_12_seconds(self):
         import time
         desk, hook = self.panel()
-        with patch("owner_panel.time", wraps=time) as clock:
+        with patch("wingsdesk.approvals.owner_panel.time", wraps=time) as clock:
             start = time.monotonic()
             clock.monotonic.return_value = start
             await self.standby(desk)

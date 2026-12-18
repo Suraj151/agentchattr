@@ -56,7 +56,7 @@
     cursor: pointer;
 }
 .changes-agent.active { background: var(--accent, #5b7cfa); border-color: transparent; color: #fff; }
-.changes-muted { opacity: .7; }
+.changes-muted { color: var(--text-dim); }
 .changes-scope { margin: 2px 0 6px; font-size: 12px; }
 .changes-note {
     margin: 6px 0;
@@ -65,7 +65,7 @@
     background: rgba(240, 180, 60, .12);
     font-size: 12px;
 }
-.changes-error { color: var(--error, #e5534b); }
+.changes-error { color: var(--error-color); }
 .changes-head { margin: 4px 0 0; overflow-wrap: anywhere; }
 .changes-files { list-style: none; margin: 6px 0; padding: 0; }
 .changes-file {
@@ -88,12 +88,12 @@
     text-align: left;
 }
 .changes-status { font-weight: 700; text-align: center; font-family: var(--mono, monospace); }
-.s-added, .s-untracked { color: #3fb950; }
-.s-deleted { color: #e5534b; }
-.s-modified { color: #d29922; }
-.s-conflicted { color: #f778ba; }
-.changes-add { color: #3fb950; font-variant-numeric: tabular-nums; }
-.changes-del { color: #e5534b; font-variant-numeric: tabular-nums; }
+.s-added, .s-untracked { color: var(--success); }
+.s-deleted { color: var(--error-color); }
+.s-modified { color: var(--warning); }
+.s-conflicted { color: color-mix(in srgb, #f778ba 50%, var(--text-strong)); }
+.changes-add { color: var(--success); font-variant-numeric: tabular-nums; }
+.changes-del { color: var(--error-color); font-variant-numeric: tabular-nums; }
 .changes-diff {
     margin-top: 10px;
     border: 1px solid var(--border);
@@ -120,12 +120,12 @@
     overflow-x: auto;
 }
 .changes-line { display: grid; grid-template-columns: 3.2em 3.2em max-content; white-space: pre; }
-.changes-line .ln { text-align: right; padding-right: 6px; opacity: .5; user-select: none; }
+.changes-line .ln { text-align: right; padding-right: 6px; color: var(--text-dim); user-select: none; }
 .changes-line .tx { padding-right: 12px; }
 .changes-line.add { background: rgba(63, 185, 80, .15); }
 .changes-line.del { background: rgba(229, 83, 75, .15); }
-.changes-line.hunk { background: rgba(91, 124, 250, .12); opacity: .85; }
-.changes-line.meta { opacity: .55; }
+.changes-line.hunk { background: rgba(91, 124, 250, .12); }
+.changes-line.meta { color: var(--text-dim); }
 @media (max-width: 600px) {
     #changes-panel:not(.hidden) {
         position: fixed;

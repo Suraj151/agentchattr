@@ -13,7 +13,7 @@ ROOT = Path(__file__).resolve().parents[1]
 class TerminalCloseTests(unittest.TestCase):
     def test_unavailable_or_public_log_does_not_break_output(self):
         import io
-        from wrapper_unix import _TerminalOutput
+        from wingsdesk.agents.wrapper_unix import _TerminalOutput
         tmp = Path(self.enterContext(tempfile.TemporaryDirectory()))
         public = tmp / "public.log"
         public.touch()
@@ -31,7 +31,7 @@ class TerminalCloseTests(unittest.TestCase):
         import pty
         tmp = Path(self.enterContext(tempfile.TemporaryDirectory()))
         queue = tmp / "codex_queue.jsonl"
-        child = (f"import sys, time; sys.path.insert(0, {str(ROOT)!r}); import wrapper_unix\n"
+        child = (f"import sys, time; sys.path.insert(0, {str(ROOT)!r}); from wingsdesk.agents import wrapper_unix\n"
                  f"wrapper_unix._survive_terminal_close({str(queue)!r}, 'codex')\n"
                  "for i in range(30):\n    print('tick', i, flush=True); time.sleep(0.05)\n")
         pid, fd = pty.fork()

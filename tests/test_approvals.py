@@ -2,8 +2,8 @@ import tempfile
 import unittest
 from pathlib import Path
 from unittest.mock import patch
-from approvals import parse_prompt, pending
-from overview import save, launch_args, selected
+from wingsdesk.approvals.requests import parse_prompt, pending
+from wingsdesk.agents.overview import save, launch_args, selected
 
 
 class ApprovalTests(unittest.TestCase):
@@ -39,7 +39,7 @@ class ApprovalTests(unittest.TestCase):
                          "Repeat tests?")
 
     def test_missing_tmux(self):
-        with patch("approvals.subprocess.run", side_effect=OSError):
+        with patch("wingsdesk.approvals.requests.subprocess.run", side_effect=OSError):
             self.assertIsNone(pending(".", "codex", "codex"))
 
     def test_preset(self):
@@ -56,7 +56,7 @@ class ApprovalTests(unittest.TestCase):
 
     def test_unique_numbered_terminal(self):
         from subprocess import CompletedProcess
-        with tempfile.TemporaryDirectory() as d, patch("approvals.subprocess.run") as run:
+        with tempfile.TemporaryDirectory() as d, patch("wingsdesk.approvals.requests.subprocess.run") as run:
             Path(d, "tmux-codex").mkdir()
             menu = b"Would you like to run the following command?\n1. Yes, proceed\n2. No, cancel"
             for sessions, target in [(b"agentchattr-codex-2", "codex-2"),
@@ -73,7 +73,7 @@ class ModelChoiceTests(unittest.TestCase):
             "  Press enter to confirm or esc to cancel")
 
     def test_visible_menu_only(self):
-        from approvals import MODEL_CHOICE
+        from wingsdesk.approvals.requests import MODEL_CHOICE
         for menu in (self.menu, self.menu.replace("› 1", "  1").replace("  3.", "› 3."),
                      "1. Switch to smaller\n› 2. Continue with current model\nEnter to select"):
             self.assertEqual(parse_prompt("codex", "private data\n" + menu), MODEL_CHOICE)
@@ -83,12 +83,12 @@ class ModelChoiceTests(unittest.TestCase):
         self.assertIsNone(parse_prompt("claude", self.menu))
 
     def test_overview_and_notification(self):
-        import overview
-        import desktop_ui
-        from approvals import MODEL_CHOICE
+        from wingsdesk.agents import overview
+        from wingsdesk.desktop import ui as desktop_ui
+        from wingsdesk.approvals.requests import MODEL_CHOICE
         notifier = desktop_ui.Notifier()
-        with tempfile.TemporaryDirectory() as tmp, patch("approvals.pending", return_value=MODEL_CHOICE), \
-                patch("codex_overview.snapshot", return_value={"state":"idle", "context_left":1}):
+        with tempfile.TemporaryDirectory() as tmp, patch("wingsdesk.approvals.requests.pending", return_value=MODEL_CHOICE), \
+                patch("wingsdesk.agents.codex_overview.snapshot", return_value={"state":"idle", "context_left":1}):
             data = overview.collect({"agents":{"codex":{"command":"codex"}}, "server":{"data_dir":tmp}},
                                     {"codex":{"base":"codex"}}, {"codex":{"available":True}})
         snap = desktop_ui.parse_overview(data)
@@ -98,7 +98,7 @@ class ModelChoiceTests(unittest.TestCase):
         self.assertTrue(notifier.changes(snap))
 
     def test_mention_waits(self):
-        import wrapper_unix
+        from wingsdesk.agents import wrapper_unix
         from subprocess import CompletedProcess
         with patch.object(wrapper_unix, "_owned_pane", return_value="%8"), \
                 patch.object(wrapper_unix.subprocess, "run", side_effect=[
@@ -110,15 +110,15 @@ class ModelChoiceTests(unittest.TestCase):
             self.assertFalse(wrapper_unix._wait_for_model_choice(b"owner", lambda: True))
 
     def test_limit_and_removal(self):
-        import desktop_ui
-        import overview
-        from approvals import LIMIT_NOTICE
+        from wingsdesk.desktop import ui as desktop_ui
+        from wingsdesk.agents import overview
+        from wingsdesk.approvals.requests import LIMIT_NOTICE
         pane = "■ You’ve hit your usage limit. Try later.\n\n› Explain this code\n  99% context left"
         self.assertEqual(parse_prompt("codex", pane), LIMIT_NOTICE)
         self.assertIsNone(parse_prompt("codex", pane+"\n› next question\n• Working"))
         for cli in ("codex", "claude"):
-            with tempfile.TemporaryDirectory() as tmp, patch("approvals.pending",return_value=None), \
-                    patch(cli+"_overview.snapshot", return_value=dict(state="idle", weekly_left=0, reset=2000000000)):
+            with tempfile.TemporaryDirectory() as tmp, patch("wingsdesk.approvals.requests.pending",return_value=None), \
+                    patch("wingsdesk.agents."+cli+"_overview.snapshot", return_value=dict(state="idle", weekly_left=0, reset=2000000000)):
                 data = overview.collect({"agents":{cli:{"command":cli}}, "server":{"data_dir":tmp}},
                                         {cli:{"base":cli}}, {cli:{"available":True}})
                 self.assertEqual(data["agents"][0]["limit_reset"], 2000000000)
@@ -130,7 +130,7 @@ class ModelChoiceTests(unittest.TestCase):
 
     def test_room_alert_upgrade(self):
         import json
-        import desktop_setup as ds
+        from wingsdesk.approvals import setup as ds
         with tempfile.TemporaryDirectory() as tmp, patch.object(ds, "ROOM", Path(tmp)/"room"), \
                 patch.object(ds, "MARKER", Path(tmp)/"marker"):
             self.assertFalse(ds.refresh_alerts())

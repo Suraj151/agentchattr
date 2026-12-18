@@ -68,7 +68,7 @@ def main():
         room.js("document.querySelector('#team-toggle').click()")
         room.wait("!!document.querySelector('#team-invite')", "start view")
         assert room.js("__team.calls.join()") == "GET /sync?since=0", room.js("__team.calls")
-        assert "Host a team here" in room.js("document.querySelector('#team-body').innerText")
+        assert "Start a team" in room.js("document.querySelector('#team-body').innerText")
 
         type_into(room, "#team-invite", "old")
         room.wait("document.querySelector('#team-preview .team-error')?.textContent.includes('expired')", "expired invite")
@@ -76,19 +76,19 @@ def main():
         type_into(room, "#team-invite", "http://127.0.0.1:8310/#abc")
         room.wait("!!document.querySelector('#team-preview strong')", "preview")
         text = room.js("document.querySelector('#team-preview').innerText")
-        assert "EW Sim" in text and "host can read" in text and "this computer only" in text, text
+        assert "EW Sim" in text and "can read its chat" in text and "this computer only" in text, text
         assert room.js("__team.calls.filter(c => c.includes('preview')).length") == 2, "preview not debounced"
         assert not room.js("document.querySelector('.team-join button[type=submit]').disabled")
         room.js("document.querySelector('.team-join button[type=submit]').click()")
         room.wait("!!document.querySelector('#team-input')", "joined view")
-        assert room.js("[...document.querySelectorAll('.team-agent-chip')].map(e => e.textContent).join()") == "raj/codex"
+        assert room.js("[...document.querySelectorAll('.team-agent-chip')].map(e => e.title).join()") == "raj/codex"
         assert room.js("document.querySelectorAll('.team-member .team-link').length") == 1, "owner can remove others only"
 
         # One toggle per local agent.
         room.wait("document.querySelectorAll('#team-agentlist input[type=checkbox]').length === 2", "agent toggles")
         room.js("document.querySelector('#team-agentlist input[data-name=claude]').click()")
         room.wait("__team.calls.includes('PUT /agents')", "share PUT")
-        room.wait("[...document.querySelectorAll('.team-agent-chip')].map(e => e.textContent).includes('maya/claude')", "my chip")
+        room.wait("[...document.querySelectorAll('.team-agent-chip')].map(e => e.title).includes('maya/claude')", "my chip")
 
         # Send: pending first, then exactly one synced copy.
         type_into(room, "#team-input", "hello team")
@@ -119,7 +119,7 @@ def main():
         # Leave failing keeps the panel joined with a retry message.
         room.js("__team.failLeave = true")
         room.js("window.confirm = () => true; document.querySelector('.team-leave').click()")
-        room.wait("document.querySelector('#team-conn')?.textContent.includes('Could not leave')", "leave failure shown")
+        room.wait("document.querySelector('#team-alert')?.textContent.includes('Could not leave')", "leave failure shown")
         assert room.js("!!document.querySelector('#team-input')"), "left the panel despite failure"
         room.js("__team.failLeave = false")
 

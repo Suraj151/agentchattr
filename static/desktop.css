@@ -13,9 +13,11 @@ html.desktop ::-webkit-scrollbar-thumb { background: var(--border-strong); borde
     border: 2px solid transparent; background-clip: padding-box; }
 html.desktop ::-webkit-scrollbar-thumb:hover { background: var(--text-dim); background-clip: padding-box; }
 /* Clear keyboard focus, as in native apps. */
-html.desktop :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+html.desktop :focus-visible { outline: 2px solid var(--accent-text); outline-offset: 2px; }
 /* The window title already says WingsDesk; drop web-only promo pills. */
 html.desktop .discord-pill { display: none; }
+/* The desktop window has its own Help menu with the same items. */
+html.desktop #help-btn { display: none; }
 @media (prefers-reduced-motion: reduce) {
     html[data-motion="system"] *, html[data-motion="system"] *::before, html[data-motion="system"] *::after {
         animation-duration: 0.01ms !important; transition-duration: 0.01ms !important; }
@@ -25,16 +27,17 @@ html.desktop .discord-pill { display: none; }
 html body { font-size: var(--app-font-size, 14px); }
 
 /* Accent colours */
-html[data-accent="blue"]   { --accent-rgb: 59, 130, 246; }
-html[data-accent="teal"]   { --accent-rgb: 20, 184, 166; }
-html[data-accent="green"]  { --accent-rgb: 34, 197, 94; }
-html[data-accent="orange"] { --accent-rgb: 234, 88, 12; }
-html[data-accent="pink"]   { --accent-rgb: 219, 39, 119; }
+/* Dark enough for the white text on Send and other filled buttons (4.5:1 or better). */
+html[data-accent="blue"]   { --accent-rgb: 37, 99, 235; }
+html[data-accent="teal"]   { --accent-rgb: 15, 118, 110; }
+html[data-accent="green"]  { --accent-rgb: 21, 128, 61; }
+html[data-accent="orange"] { --accent-rgb: 194, 65, 12; }
+html[data-accent="pink"]   { --accent-rgb: 190, 24, 93; }
 html[data-accent]:not([data-accent="violet"]) body {
     --accent: rgb(var(--accent-rgb));
     --accent-soft: rgba(var(--accent-rgb), 0.15);
     --accent-hover: rgba(var(--accent-rgb), 0.2);
-    --user-color: rgb(var(--accent-rgb));
+    --user-color: var(--accent-text);
 }
 
 /* Dark theme variants: only surface, border and text tones change. */
@@ -45,17 +48,19 @@ html[data-theme="midnight"] body {
 html[data-theme="dimmed"] body {
     --bg: #22272e; --bg-header: #1c2128; --bg-input: #2d333b; --bg-msg: #262c34;
     --bg-msg-hover: #2d333b; --bg-elevated: #2d333b; --border: #373e47; --border-strong: #444c56;
-    --text: #adbac7; --text-dim: #768390; --text-system: #636e7b;
+    --text: #bdc9d5; --text-dim: #a3aebb; --text-system: #a3aebb; --ink-mix: 45%; --user-color: var(--accent-text);
 }
 html[data-theme="solarized"] body {
     --bg: #002b36; --bg-header: #00232c; --bg-input: #073642; --bg-msg: #042f3a;
     --bg-msg-hover: #073642; --bg-elevated: #073642; --border: #0f4553; --border-strong: #1a5868;
-    --text: #93a1a1; --text-dim: #657b83; --text-system: #586e75; --text-muted: #eee8d5;
+    --text: #b3c0c0; --text-dim: #9bb0b4; --text-system: #9bb0b4; --text-muted: #eee8d5; --ink-mix: 45%;
+    --user-color: var(--accent-text); --error-color: #fb9a9a; --danger: #fb9a9a;
 }
 html[data-theme="nord"] body {
     --bg: #2e3440; --bg-header: #292e39; --bg-input: #3b4252; --bg-msg: #323845;
     --bg-msg-hover: #3b4252; --bg-elevated: #3b4252; --border: #434c5e; --border-strong: #4c566a;
-    --text: #d8dee9; --text-dim: #8f9bb3; --text-system: #7b88a1; --text-muted: #eceff4;
+    --text: #d8dee9; --text-dim: #bcc6d8; --text-system: #bcc6d8; --text-muted: #eceff4; --ink-mix: 35%;
+    --user-color: var(--accent-text); --error-color: #fca9a9; --danger: #fca9a9; --success: #6ee7b7;
 }
 
 /* Light theme: surfaces, text and the white-alpha tints flip to dark-alpha. */
@@ -64,12 +69,12 @@ html[data-theme="light"] body {
     --bg-msg-hover: #f1f1f6; --bg-elevated: #ffffff; --bg-subtle: rgba(0, 0, 0, 0.04);
     --bg-overlay: rgba(0, 0, 0, 0.25);
     --border: #dcdce6; --border-strong: #c4c4d2; --border-subtle: rgba(0, 0, 0, 0.08);
-    --text: #24242e; --text-dim: #5f5f73; --text-system: #707085; --text-muted: #3a3350;
-    --system-color: #707085;
+    --text: #24242e; --text-dim: #5a5a6e; --text-system: #5a5a6e; --text-muted: #3a3350; --text-strong: #14141c;
+    --system-color: #5a5a6e; --user-color: var(--accent-text);
     --white-02: rgba(0, 0, 0, 0.02); --white-03: rgba(0, 0, 0, 0.03); --white-06: rgba(0, 0, 0, 0.05);
     --white-08: rgba(0, 0, 0, 0.06); --white-10: rgba(0, 0, 0, 0.08); --white-12: rgba(0, 0, 0, 0.10);
     --white-15: rgba(0, 0, 0, 0.12);
-    --success: #059669; --online: #16a34a; --warning: #b45309; --error-color: #dc2626; --info: #2563eb;
+    --success: #04734f; --online: #16a34a; --warning: #8f4207; --error-color: #b91c1c; --danger: #b91c1c; --info: #1d4ed8;
 }
 
 /* Density: spacing scale and message padding. */

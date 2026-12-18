@@ -7,7 +7,7 @@ import time
 import unittest
 from unittest import mock
 
-import wrapper_unix
+from wingsdesk.agents import wrapper_unix
 
 
 @unittest.skipIf(sys.platform == 'win32', 'Unix executable fixture')
@@ -81,7 +81,7 @@ class ClaudeMenuTests(unittest.TestCase):
                                   self.menu, self.menu, self.ready, "send-keys"])
 
     def test_account_prompt_before_paste(self):
-        with mock.patch("approvals.parse_prompt", side_effect=["account", None, None]):
+        with mock.patch("wingsdesk.approvals.requests.parse_prompt", side_effect=["account", None, None]):
             ok, events = self.simulate(["account", self.ready, self.ready])
         self.assertTrue(ok)
         self.assertEqual(events[:4], ["load-buffer", "account", self.ready, "paste-buffer"])

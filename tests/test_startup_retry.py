@@ -4,8 +4,8 @@ import unittest
 from pathlib import Path
 from unittest.mock import Mock, patch
 
-from desktop_deps import codex_extension_flags
-import wrapper_unix as unix
+from wingsdesk.desktop.deps import codex_extension_flags
+from wingsdesk.agents import wrapper_unix as unix
 
 
 class StartupTests(unittest.TestCase):

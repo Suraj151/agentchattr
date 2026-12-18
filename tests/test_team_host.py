@@ -9,7 +9,7 @@ import unittest
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-import team_host
+from wingsdesk.team import host as team_host
 
 
 class HostTests(unittest.TestCase):
@@ -24,6 +24,25 @@ class HostTests(unittest.TestCase):
         self.output = io.StringIO()
         stack.enter_context(contextlib.redirect_stderr(self.output))
         stack.enter_context(contextlib.redirect_stdout(self.output))
+
+    def test_start_local_lifecycle(self):
+        child = unittest.mock.Mock()
+        child.poll.return_value = None
+        with patch.object(team_host, 'DEFAULT_DIR', self.root), \
+                patch.object(team_host.subprocess, 'Popen', return_value=child) as popen:
+            with patch.object(team_host, '_listening', side_effect=[False, False, True]):
+                self.assertIs(team_host.start_local(), child)
+            self.assertEqual(popen.call_args.args[0], [sys.executable, "-m", "wingsdesk.team.host"])
+            with patch.object(team_host, '_listening', return_value=True):
+                self.assertIsNone(team_host.start_local())
+            child.poll.return_value = 2
+            with patch.object(team_host, '_listening', return_value=False), self.assertRaises(OSError):
+                team_host.start_local()
+            self.root.mkdir(exist_ok=True)
+            (self.root / 'endpoint').write_text('https://host.example:8310')
+            with patch.object(team_host, '_listening', return_value=False):
+                self.assertIsNone(team_host.start_local())
+            self.assertEqual(popen.call_count, 2)
 
     def test_local_default_and_restart(self):
         team_host.main(self.args)

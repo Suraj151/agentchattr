@@ -8,7 +8,7 @@ import sys
 import unittest
 from unittest.mock import Mock
 
-from desktop_actions import ACTIONS, Action, search, script, save_download
+from wingsdesk.desktop.actions import ACTIONS, Action, search, script, save_download
 
 ROOT = Path(__file__).resolve().parents[1]
 URL = "http://127.0.0.1:8300/?desktop=1"
@@ -41,8 +41,8 @@ class QuickActions(unittest.TestCase):
         self.assertEqual(len(search("")), len(ACTIONS))
 
     def test_current_session_commands(self):
-        from desktop_actions import commands, command_script
-        from desktop_ui import Agent, Snapshot
+        from wingsdesk.desktop.actions import commands, command_script
+        from wingsdesk.desktop.ui import Agent, Snapshot
         snap = Snapshot([Agent("one", "One", "active"), Agent("two", "Two", "offline")], True)
         self.assertEqual(commands(snap, "switch"), ["/switch @one"])
         self.assertEqual(len(commands(snap, "")), 6)

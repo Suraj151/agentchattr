@@ -16,16 +16,16 @@ ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-import app
-import mcp_bridge
-import mcp_proxy
-import wrapper
-import wrapper_unix
+from wingsdesk.server import app
+from wingsdesk.server import mcp_bridge
+from wingsdesk.agents import relay as mcp_proxy
+from wingsdesk.agents import wrapper
+from wingsdesk.agents import wrapper_unix
 if sys.platform == "win32":
-    import wrapper_windows
+    from wingsdesk.agents import wrapper_windows
 from mcp.server.fastmcp import Context
-from registry import RuntimeRegistry
-from store import MessageStore
+from wingsdesk.server.registry import RuntimeRegistry
+from wingsdesk.server.store import MessageStore
 
 
 class FakeRequest:

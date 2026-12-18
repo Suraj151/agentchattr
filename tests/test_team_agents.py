@@ -1,7 +1,7 @@
 import unittest
 from concurrent.futures import ThreadPoolExecutor
 
-from team_agents import TeamAgents
+from wingsdesk.team.agents import TeamAgents
 
 
 class TeamAgentsTests(unittest.TestCase):

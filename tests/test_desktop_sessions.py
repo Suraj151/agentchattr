@@ -8,9 +8,9 @@ import unittest
 from unittest.mock import Mock, patch
 from uuid import uuid4
 
-import desktop_agents as agents
-import desktop_sessions as sessions
-from claude_overview import project_slug
+from wingsdesk.desktop import agents
+from wingsdesk.desktop import sessions
+from wingsdesk.agents.claude_overview import project_slug
 
 
 class Sessions(unittest.TestCase):

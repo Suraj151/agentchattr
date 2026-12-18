@@ -14,10 +14,10 @@
 .activity-more { flex: 0 0 auto; cursor: pointer; }
 .activity-more:hover, .activity-chip:hover { background: var(--accent-hover); }
 .activity-dot { width: 7px; height: 7px; border-radius: 50%; flex: 0 0 auto; opacity: .85; }
-.activity-name { font-weight: 600; color: var(--text); flex: 0 0 auto; }
+.activity-name { font-weight: 600; color: var(--text); flex: 0 1 auto; min-width: 4em; max-width: 24ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .activity-what { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
-.activity-time { opacity: .7; font-variant-numeric: tabular-nums; flex: 0 0 auto; }
-.activity-summary { margin-top: 3px; opacity: .75; }
+.activity-time { color: var(--text-dim); font-variant-numeric: tabular-nums; flex: 0 0 auto; }
+.activity-summary { margin-top: 3px; color: var(--text-dim); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .activity-list {
     margin-top: 6px; display: flex; flex-direction: column; gap: 4px; align-items: flex-start;
     max-height: 220px; overflow-y: auto; padding-right: 4px;

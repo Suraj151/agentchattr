@@ -8,7 +8,7 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
-import desktop_peek as peek
+from wingsdesk.desktop import peek
 
 
 class PeekTests(unittest.TestCase):
@@ -34,6 +34,12 @@ class PeekTests(unittest.TestCase):
         change = patch.object(peek, name, **kwargs)
         self.addCleanup(change.stop)
         return change.start()
+
+    def test_pathological_output(self):
+        self.assertIn("too large", peek.masked(b"!" * 300000))
+        self.assertEqual(peek.masked(b"!" * 10000), "[Long line hidden]")
+        self.assertLessEqual(len(peek.masked(b"ok\n" * 50000).splitlines()), 500)
+        self.assertIn("Private key", peek.masked(b"PRIVATE KEY\n" + b"ok\n" * 600))
 
     def test_private_capture(self):
         outputs = [self.info, b'hello\nAuthorization: Bearer secretvalue\nhttps://example/#code\n', self.info]
@@ -80,6 +86,10 @@ class PeekTests(unittest.TestCase):
             return 'safe'
 
         self.replace('snapshot', side_effect=read)
+        def registry(*args):
+            ids.append(threading.get_ident())
+            return self.rows
+        self.replace('live_instances', side_effect=registry)
         dialog = peek.show_peek(ui, None)
         try:
             self.assertIs(peek.show_peek(ui, None), dialog)
@@ -90,6 +100,8 @@ class PeekTests(unittest.TestCase):
                 time.sleep(.01)
             self.assertEqual(view.toPlainText(), 'safe')
             self.assertTrue(view.isReadOnly())
+            self.assertLessEqual(dialog.width(), dialog.screen().availableGeometry().width())
+            self.assertEqual(len(ids), 2)
             self.assertNotIn(threading.get_ident(), ids)
         finally:
             dialog.reject()

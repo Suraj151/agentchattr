@@ -11,7 +11,7 @@ ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-from schedules import ScheduleStore
+from wingsdesk.server.schedules import ScheduleStore
 
 
 def _store():
@@ -196,7 +196,7 @@ class _FakeRequest:
 
 class CreateEndpointTests(unittest.TestCase):
     def setUp(self):
-        import app
+        from wingsdesk.server import app
 
         self.app = app
         self._saved = app.schedules
@@ -241,7 +241,7 @@ class RelativeSendAtTests(unittest.TestCase):
     """
 
     def setUp(self):
-        import app
+        from wingsdesk.server import app
 
         self.app = app
         self._saved = app.schedules

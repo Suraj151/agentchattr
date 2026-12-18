@@ -2,8 +2,8 @@ import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest import TestCase
-from desktop_setup import FILES, enroll, restore
-from config_loader import load_config
+from wingsdesk.approvals.setup import FILES, enroll, restore
+from wingsdesk.server.config import load_config
 
 
 class InstallerTests(TestCase):
@@ -49,7 +49,7 @@ class OptInApprovalTests(TestCase):
     """In-app approvals are enabled only through enable(), after explicit consent."""
 
     def setUp(self):
-        import desktop_setup
+        from wingsdesk.approvals import setup as desktop_setup
         self.ds = desktop_setup
         tmp = TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
@@ -73,7 +73,7 @@ class OptInApprovalTests(TestCase):
         self.assertFalse(self.ds.enable())  # second call is a no-op
 
     def test_chat_access_consent_reaches_agent_launch(self):
-        from launch_settings import room_chat_args
+        from wingsdesk.agents.launch_settings import room_chat_args
         self.ds.install_action = lambda: True
         self.assertTrue(self.ds.enable(chat_access=True))
         data, room = self.ds.MARKER.parent, self.ds.ROOM
@@ -84,7 +84,7 @@ class OptInApprovalTests(TestCase):
         self.assertEqual(room_chat_args(data, data, "codex"), [])  # other folders: never
 
     def test_set_chat_access_for_existing_install(self):
-        from launch_settings import room_chat_args
+        from wingsdesk.agents.launch_settings import room_chat_args
         self.assertFalse(self.ds.set_chat_access(True))  # not set up: nothing written
         self.assertFalse(self.ds.MARKER.exists())
         self.ds.install_action = lambda: True
@@ -170,7 +170,7 @@ class DedicatedRoomTests(TestCase):
         self.assertEqual(load_config(self._root(cwd='"/srv/project"'))["agents"]["claude"]["cwd"], "/srv/project")
 
     def test_installer_marks_only_new_installs(self):
-        import install_desktop
+        from wingsdesk.desktop import installer as install_desktop
         tmp = TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         saved = install_desktop.ROOT

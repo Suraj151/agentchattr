@@ -9,9 +9,9 @@ from pathlib import Path
 from unittest.mock import Mock, patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-import app
+from wingsdesk.server import app
 from fastapi import WebSocketDisconnect
-from store import MessageStore
+from wingsdesk.server.store import MessageStore
 
 
 class HistoryDeliveryTests(unittest.TestCase):

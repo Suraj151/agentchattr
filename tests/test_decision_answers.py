@@ -7,8 +7,8 @@ import tempfile
 import unittest
 from unittest.mock import AsyncMock, patch
 
-import app
-from store import MessageStore
+from wingsdesk.server import app
+from wingsdesk.server.store import MessageStore
 
 
 class Answers(unittest.TestCase):
@@ -50,7 +50,7 @@ class Answers(unittest.TestCase):
         for body in ({"choice": "C"}, {"other": "  "}, {"choice": "A", "other": "text"},
                      {"other": []}, {"other": "a" * 2001}):
             self.assertEqual(self.answer(**body).status_code, 400)
-        with patch("store.os.replace", side_effect=OSError("failure")):
+        with patch("wingsdesk.server.store.os.replace", side_effect=OSError("failure")):
             self.assertEqual(self.answer(choice="A").status_code, 503)
         self.assertEqual(MessageStore(self.path).get_recent(), [self.card])
         self.assertEqual(self.answer(choice="B")["chosen"], "B")

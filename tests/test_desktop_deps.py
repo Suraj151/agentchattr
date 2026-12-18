@@ -13,7 +13,7 @@ from pathlib import Path
 from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-import desktop_deps as dd  # noqa: E402
+from wingsdesk.desktop import deps as dd  # noqa: E402
 
 
 def script(path: Path, body: str = "exit 0") -> Path:

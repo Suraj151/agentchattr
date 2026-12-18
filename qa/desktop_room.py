@@ -13,8 +13,8 @@ sys.path.insert(0, str(ROOT))
 os.environ.setdefault("QT_API", "pyside6")
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
-import desktop
-import desktop_ui
+from wingsdesk.desktop import main as desktop
+from wingsdesk.desktop import ui as desktop_ui
 from gui_scenarios import gui_call, wait_for
 
 started = time.monotonic()
@@ -32,7 +32,7 @@ def exercise(ui):
         print(f"Room ready in {time.monotonic()-started:.2f}s", flush=True)
         assert ui.owns_server
         # Simulate a terminal request in this disposable room only.
-        from desktop_actions import script, search
+        from wingsdesk.desktop.actions import script, search
         w.evaluate_js("""(() => {
             window.originalFetch = window.fetch;
             window.fetch = (url, ...args) => url === '/api/overview'
@@ -215,7 +215,7 @@ if __name__ == "__main__":
                           AGENTCHATTR_UPLOAD_DIR=str(Path(tmp) / "uploads"))
         server = desktop.Server(desktop.load_config(ROOT))
         assert server.data == Path(tmp).resolve() and server.port == int(web)
-        from store import MessageStore
+        from wingsdesk.server.store import MessageStore
         journal = Path(tmp) / "agentchattr_log.jsonl"
         room = MessageStore(str(journal))
         room.add("user", "Please check the desktop build.")

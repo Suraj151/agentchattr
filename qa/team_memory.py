@@ -12,7 +12,7 @@ import tracemalloc
 import httpx
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from team_service import create_app
+from wingsdesk.team.service import create_app
 
 
 def rss_kib():

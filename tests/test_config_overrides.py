@@ -14,7 +14,7 @@ ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-import config_loader  # noqa: E402
+from wingsdesk.server import config as config_loader  # noqa: E402
 
 
 ENV_VARS = [

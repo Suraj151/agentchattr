@@ -24,7 +24,7 @@ class Native(unittest.TestCase):
         self.core.QTimer.singleShot(30, act)
 
     def test_private_review_is_above_pairing_window(self):
-        from desktop_review import review
+        from wingsdesk.desktop.review import review
         seen = []
         def inspect():
             dialog = self.app.activeModalWidget()
@@ -37,7 +37,7 @@ class Native(unittest.TestCase):
 
     def test_private_chat(self):
         import json
-        from desktop_review import readable
+        from wingsdesk.desktop.review import readable
         detail = json.dumps({"tool_input": {"message": "first\nsecond", "channel": "general",
                                              "reply_to": 42, "image_path": "/example", "extra": True}})
         rendered = readable(detail, "mcp__agentchattr__chat_send")
@@ -47,7 +47,7 @@ class Native(unittest.TestCase):
         self.assertNotIn("tool_input", rendered)
 
     def test_full_review(self):
-        from desktop_review import review
+        from wingsdesk.desktop.review import review
         data = dict(provider="codex", tool="Mock", detail="inert test data", deadline=time.monotonic()+10)
         for label, expected in [("Deny","deny"),("Use terminal","defer"),("Allow once","allow"),("Close","deny")]:
             self.click(label)
@@ -55,7 +55,7 @@ class Native(unittest.TestCase):
 
     def test_private_layout(self):
         import json
-        from desktop_review import review
+        from wingsdesk.desktop.review import review
         command = "echo '<b>literal</b>'\nprintf done"
         detail = json.dumps({"cwd": "/sample", "tool_input": {"command": command, "timeout": 30}})
         observed = []
@@ -84,7 +84,7 @@ class Native(unittest.TestCase):
     def test_codex_project_is_optional_and_per_launch(self):
         from pathlib import Path
         from types import SimpleNamespace
-        import desktop_agents as da
+        from wingsdesk.desktop import agents as da
         ui = SimpleNamespace(window=SimpleNamespace(native=None), data_dir=Path("/fixture"),
                              server_url="http://localhost:8300", snapshot=SimpleNamespace(ok=True, agents=[]))
         menu = self.widgets.QMenu()
@@ -117,7 +117,7 @@ class Native(unittest.TestCase):
             self.assertNotIn("Additional writable folder", calls[2])
 
     def test_conflict_choices(self):
-        from desktop_rooms import Conflict, choose
+        from wingsdesk.desktop.rooms import Conflict, choose
         for label, value in [("Use Running Room","reuse"),("Start Separately","separate"),("Retry","retry"),("Cancel",None)]:
             self.click(label)
             self.assertEqual(choose(Conflict("Synthetic room", "tag")), value)
@@ -128,7 +128,7 @@ class Native(unittest.TestCase):
     def test_additional_folders_review_and_cancel(self):
         from pathlib import Path
         from tempfile import TemporaryDirectory
-        import desktop_agents as da
+        from wingsdesk.desktop import agents as da
         with TemporaryDirectory() as td:
             base = Path(td).resolve()
             docs, src = base / "docs", base / "src"

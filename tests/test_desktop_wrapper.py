@@ -3,7 +3,7 @@ import subprocess
 import unittest
 from unittest.mock import Mock, patch
 
-import wrapper_unix as unix
+from wingsdesk.agents import wrapper_unix as unix
 
 
 class DesktopWrapperTests(unittest.TestCase):

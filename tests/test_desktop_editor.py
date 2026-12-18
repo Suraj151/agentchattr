@@ -4,7 +4,7 @@ import tempfile
 import unittest
 from unittest.mock import Mock, patch
 
-import desktop_editor as editor
+from wingsdesk.desktop import editor
 
 
 class EditorTests(unittest.TestCase):

@@ -40,6 +40,7 @@
         root.dataset.motion = prefs.motion;
         root.style.setProperty('--app-font-size', prefs.size + 'px');
         root.style.colorScheme = theme === 'light' ? 'light' : 'dark';
+        window.pywebview?.api?.appearance_changed?.();
     }
 
     try {

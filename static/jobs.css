@@ -20,6 +20,7 @@
     margin-right: calc(-1 * var(--panel-w));
     opacity: 0;
     pointer-events: none;
+    visibility: hidden;  /* keep Tab out of it */
 }
 
 /* .jobs-grip, .jobs-header, .jobs-empty — shared in style.css */
@@ -190,7 +191,7 @@
     align-items: center;
     justify-content: center;
     background: var(--pending);
-    color: var(--text-on-accent);
+    color: #1a1006;
     flex-shrink: 0;
 }
 
@@ -206,7 +207,8 @@
     flex-shrink: 0;
 }
 
-.job-card:hover .job-trash-btn { opacity: 0.6; }
+.job-card:hover .job-trash-btn,
+.job-trash-btn:focus-visible { opacity: 1; }
 .job-trash-btn:hover { opacity: 1 !important; color: var(--danger); background: var(--danger-soft); }
 
 /* --- Archive drag-to-trash --- */
@@ -385,7 +387,7 @@ body.archive-no-select * {
     content: '+';
     font-size: 16px;
     font-weight: 400;
-    color: var(--accent);
+    color: var(--accent-text);
 }
 
 .sb-ghost-meta {
@@ -513,7 +515,8 @@ body.archive-no-select * {
     margin: 0;
     font-size: 12px;
     line-height: 1.5;
-    color: rgba(255, 255, 255, 0.75);
+    color: var(--text);
+    overflow-wrap: anywhere;
     border-left: 3px solid rgba(168, 85, 247, 0.5);
     background: rgba(168, 85, 247, 0.06);
     border-bottom: 1px solid var(--border);
@@ -521,7 +524,7 @@ body.archive-no-select * {
 }
 .job-brief-card .job-brief-text p { margin: 0 0 4px; }
 .job-brief-card .job-brief-text p:last-child { margin-bottom: 0; }
-.job-brief-card .job-brief-text a { color: rgba(168, 85, 247, 0.9); }
+.job-brief-card .job-brief-text a { color: var(--accent-text); }
 .job-brief-card .job-brief-text code {
     background: rgba(168, 85, 247, 0.1);
     padding: 1px 4px;
@@ -573,12 +576,13 @@ body.archive-no-select * {
     gap: 4px;
     opacity: 0;
     transition: opacity 0.12s ease;
-    background: linear-gradient(to left, var(--bg-header), rgba(20, 20, 31, 0));
+    background: linear-gradient(to left, var(--bg-header) 75%, transparent);
     padding-left: 12px;
     min-height: 20px;
 }
 
 .job-msg:hover .job-msg-actions,
+.job-msg-actions:focus-within,
 .job-msg-actions.confirming {
     opacity: 1;
 }
@@ -642,7 +646,7 @@ body.archive-no-select * {
 }
 
 .job-msg-confirm-yes {
-    background: var(--error-color);
+    background: var(--danger-fill);
     color: var(--text-on-accent);
     border: none;
 }
@@ -1040,7 +1044,7 @@ body.archive-no-select * {
     right: 30px;
     background: var(--bg-subtle);
     border: 1px solid color-mix(in srgb, var(--bubble-color, #888) 40%, transparent);
-    color: var(--bubble-color, var(--text-dim));
+    color: color-mix(in srgb, var(--bubble-color, var(--text-dim)) var(--ink-mix, 50%), var(--text-strong));
     cursor: pointer;
     padding: 1px 8px;
     border-radius: var(--radius-lg);
@@ -1052,10 +1056,10 @@ body.archive-no-select * {
     white-space: nowrap;
 }
 
-.message:hover .convert-job-pill { opacity: 0.8; }
+.message:hover .convert-job-pill, .convert-job-pill:focus-visible { opacity: 1; }
 .convert-job-pill:hover {
     opacity: 1 !important;
-    color: var(--bubble-color, var(--text));
+    color: color-mix(in srgb, var(--bubble-color, var(--text)) var(--ink-mix, 50%), var(--text-strong));
     border-color: var(--bubble-color, rgba(255, 255, 255, 0.3));
     background: color-mix(in srgb, var(--bubble-color, #888) 15%, transparent);
 }
@@ -1080,9 +1084,11 @@ body.archive-no-select * {
     background: var(--bg-header);
     border: 1px solid var(--border);
     border-radius: var(--radius-xl);
-    padding: 24px 28px;
-    min-width: 360px;
-    max-width: 480px;
+    padding: clamp(16px, 5vw, 24px) clamp(16px, 5vw, 28px);
+    box-sizing: border-box;
+    width: min(480px, calc(100vw - 24px));
+    max-height: calc(100vh - 24px);
+    overflow-y: auto;
     box-shadow: 0 8px 32px rgba(0, 0, 0, 0.5);
     animation: modal-slide-in 0.2s ease-out;
 }
@@ -1109,7 +1115,8 @@ body.archive-no-select * {
     padding: 10px 14px;
     font-size: 12px;
     line-height: 1.5;
-    color: rgba(255, 255, 255, 0.7);
+    color: var(--text);
+    overflow-wrap: anywhere;
     margin-bottom: 14px;
 }
 
@@ -1198,7 +1205,7 @@ body.archive-no-select * {
 }
 
 .delete-job-confirm {
-    background: var(--error-color);
+    background: var(--danger-fill);
     color: var(--text-on-accent);
 }
 

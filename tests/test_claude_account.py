@@ -4,11 +4,11 @@ import unittest
 from pathlib import Path
 from unittest.mock import Mock, patch
 
-import approvals
-import claude_account as account
-import desktop_ui
-from desktop_agents import control_path
-from desktop_sessions import Switch
+from wingsdesk.approvals import requests as approvals
+from wingsdesk.agents import claude_account as account
+from wingsdesk.desktop import ui as desktop_ui
+from wingsdesk.desktop.agents import control_path
+from wingsdesk.desktop.sessions import Switch
 
 
 def sample(index=2):
@@ -38,7 +38,7 @@ class AccountTests(unittest.TestCase):
                         sample().replace("Change login", "Unknown"), sample().replace("esc to exit", "")):
             self.assertIsNone(account.parse(altered))
 
-    @patch("claude_account.time.sleep")
+    @patch("wingsdesk.agents.claude_account.time.sleep")
     def test_only_one_time_option_can_receive_enter(self, sleep):
         for index in range(4):
             target = Mock()
@@ -90,7 +90,7 @@ class AccountTests(unittest.TestCase):
         ui = Mock()
         ui._stop.wait.side_effect = [False, True]
         ui._stop.is_set.return_value = False
-        with patch("desktop_accounts.LoginWatch") as watch:
+        with patch("wingsdesk.desktop.accounts.LoginWatch") as watch:
             watch.return_value.check.return_value = [("claude", "switched")]
             desktop_ui.DesktopUi._watch_accounts(ui)
         ui.tray.login_notice.assert_called_once()

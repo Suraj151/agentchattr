@@ -37,7 +37,7 @@ Click **Changes** to see every edited file, line by line. WingsDesk never commit
 ![The Changes panel showing an edited file](docs/images/changes.png)
 
 ### Work with your team
-One person [starts a team room](TEAM_ROOMS.md), and everyone else joins with an invite from the **Team** button. Chat together, see who's around and choose which of your agents teammates can see. Only you can start, stop or approve your own agents.
+One person [starts a team room](docs/TEAM_ROOMS.md), and everyone else joins with an invite from the **Team** button. Chat together, see who's around and choose which of your agents teammates can see. Only you can start, stop or approve your own agents.
 
 ![The Team panel with two people and their agents](docs/images/team.png)
 
@@ -79,7 +79,7 @@ python3 update.py
 
 If your older copy has no `update.py`, run `sh macos-linux/update.sh` instead. Both refresh the launcher and open WingsDesk.
 
-For Windows and ZIP downloads, see [updating](GUIDE.md#update-an-existing-installation).
+For Windows and ZIP downloads, see [updating](docs/GUIDE.md#update-an-existing-installation).
 
 ## Is it private?
 
@@ -87,8 +87,8 @@ WingsDesk saves your room history locally. Agents may send messages and file con
 
 ## More help
 
-- [Full guide](GUIDE.md): every menu, setting and fix
-- [Team setup](TEAM_ROOMS.md): connect with people on other computers
-- [Desktop guide](DESKTOP.md): system requirements
+- [Full guide](docs/GUIDE.md): every menu, setting and fix
+- [Team setup](docs/TEAM_ROOMS.md): connect with people on other computers
+- [Desktop guide](docs/DESKTOP.md): system requirements
 
 WingsDesk builds on AgentChattr by Ben Curtis. [MIT license](LICENSE).

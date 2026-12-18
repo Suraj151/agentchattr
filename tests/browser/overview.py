@@ -280,7 +280,7 @@ def exercise(ws, url):
             raise AssertionError("Fixture did not finish loading")
         # Replay the shipped script in a fresh frame without waiting a minute.
         assert evaluate("typeof window.gc === 'undefined'")
-        assert evaluate("Array.from(document.scripts).some(s => s.src.endsWith('/static/desktop.js?v=4'))")
+        assert evaluate("Array.from(document.scripts).some(s => s.src.includes('/static/desktop.js?v='))")
         script = json.dumps((STATIC / "desktop.js").read_text(encoding="utf8"))
         assert evaluate("""(() => {
             const results = [];

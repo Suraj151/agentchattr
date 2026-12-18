@@ -5,7 +5,7 @@ import unittest
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
-import mcp_bridge  # noqa: E402
+from wingsdesk.server import mcp_bridge  # noqa: E402
 
 CLAUDE_CODE_LIMIT = 4096
 

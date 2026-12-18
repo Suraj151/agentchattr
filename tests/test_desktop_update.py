@@ -7,7 +7,7 @@ import tempfile
 import unittest
 from unittest.mock import patch, call
 
-import desktop_sandbox as sandbox
+from wingsdesk.desktop import sandbox
 
 
 class Sandbox(unittest.TestCase):
@@ -27,7 +27,7 @@ class Sandbox(unittest.TestCase):
             ctx.start()
             self.addCleanup(ctx.stop)
 
-    @patch("desktop_sandbox.admin")
+    @patch("wingsdesk.desktop.sandbox.admin")
     @patch("builtins.input", return_value="")
     def test_skip(self, ask, admin):
         with patch.object(sandbox, "probe", side_effect=["", "loopback", "loopback", "other"]):
@@ -36,7 +36,7 @@ class Sandbox(unittest.TestCase):
         ask.assert_called_once()
         admin.assert_not_called()
 
-    @patch("desktop_sandbox.admin")
+    @patch("wingsdesk.desktop.sandbox.admin")
     @patch("builtins.input", return_value="y")
     def test_repair_then_recheck(self, ask, admin):
         def simulate(*args):
@@ -50,21 +50,21 @@ class Sandbox(unittest.TestCase):
         self.assertEqual(probe.call_count, 2)
         self.assertEqual(admin.call_args_list[-1], call("/usr/sbin/apparmor_parser", "-r", str(sandbox.PROFILE)))
 
-    @patch("desktop_sandbox.admin")
+    @patch("wingsdesk.desktop.sandbox.admin")
     def test_existing_profile(self, admin):
         sandbox.PROFILE.touch()
         with patch.object(sandbox, "probe", return_value="still failed"):
             self.assertEqual(sandbox.repair(False), "still failed")
         admin.assert_called_once_with("/usr/sbin/apparmor_parser", "-r", str(sandbox.PROFILE))
 
-    @patch("desktop_sandbox.admin")
+    @patch("wingsdesk.desktop.sandbox.admin")
     def test_missing_tool(self, admin):
         with patch.object(sandbox, "probe", return_value=""):
             self.assertEqual(sandbox.repair(True), "")
         self.assertEqual(admin.call_args_list[-1], call("/usr/bin/apt-get", "install", "bubblewrap"))
 
 
-    @patch("desktop_sandbox.admin")
+    @patch("wingsdesk.desktop.sandbox.admin")
     @patch("builtins.input", side_effect=AssertionError("unexpected prompt"))
     def test_unavailable_or_managed(self, ask, admin):
         with patch.object(sandbox, "probe", return_value="loopback"):
@@ -83,7 +83,7 @@ class Sandbox(unittest.TestCase):
             self.assertTrue(sandbox.repair(False))
         admin.assert_not_called()
 
-    @patch("desktop_sandbox.probe")
+    @patch("wingsdesk.desktop.sandbox.probe")
     def test_platforms(self, probe):
         for system in ("darwin", "win32"):
             with patch.object(sys, "platform", system):
@@ -94,7 +94,7 @@ class Sandbox(unittest.TestCase):
         probe.assert_not_called()
 
     @patch("builtins.input", return_value="y")
-    @patch("desktop_sandbox.admin")
+    @patch("wingsdesk.desktop.sandbox.admin")
     def test_admin_denial_and_retry(self, admin, ask):
         admin.side_effect = subprocess.CalledProcessError(1, "sudo")
         with patch.object(sandbox, "probe", side_effect=["loopback", "", "", subprocess.TimeoutExpired("bwrap", 10)]):
@@ -103,12 +103,12 @@ class Sandbox(unittest.TestCase):
         ask.assert_called_once()
         admin.assert_called_once()
 
-    @patch("desktop_sandbox.admin")
+    @patch("wingsdesk.desktop.sandbox.admin")
     def test_missing_profile_source(self, admin):
         self.assertIn("Cannot safely", sandbox.repair(False))
         self.assertEqual(admin.call_count, 2)
 
-    @patch("desktop_sandbox.subprocess.run")
+    @patch("wingsdesk.desktop.sandbox.subprocess.run")
     def test_probe(self, run):
         with patch("shutil.which", return_value=None):
             self.assertIn("missing", sandbox.probe())
@@ -119,14 +119,14 @@ class Sandbox(unittest.TestCase):
         run.return_value = subprocess.CompletedProcess([], 0)
         self.assertEqual(sandbox.probe(), "")
 
-    @patch("desktop_sandbox.admin")
+    @patch("wingsdesk.desktop.sandbox.admin")
     def test_missing_then_loopback(self, admin):
         sandbox.PROFILE.touch()
         with patch.object(sandbox, "probe", side_effect=["loopback", ""]):
             self.assertEqual(sandbox.repair(True), "")
         self.assertEqual(admin.call_count, 3)
 
-    @patch("desktop_sandbox.admin")
+    @patch("wingsdesk.desktop.sandbox.admin")
     def test_healthy_repeat(self, admin):
         with patch.object(sandbox, "probe", return_value=""), patch("builtins.input") as ask:
             for _ in range(3):

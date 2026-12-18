@@ -21,7 +21,7 @@ sys.path.insert(0, str(ROOT / "qa"))
 os.environ.setdefault("QT_API", "pyside6")
 
 import webview  # noqa: E402
-import desktop_ui as du  # noqa: E402
+from wingsdesk.desktop import ui as du  # noqa: E402
 from fake_server import FakeServer, free_port  # noqa: E402
 
 

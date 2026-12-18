@@ -35,7 +35,7 @@ def _parse_args():
 
 
 def main():
-    from config_loader import desktop_tools
+    from wingsdesk.server.config import desktop_tools
     desktop_tools()
     logging.basicConfig(
         level=logging.INFO,
@@ -48,7 +48,7 @@ def main():
     # wrappers use identical extraction logic.
     _parse_args()
 
-    from config_loader import apply_cli_overrides, load_config
+    from wingsdesk.server.config import apply_cli_overrides, load_config
     apply_cli_overrides()
 
     config_path = ROOT / "config.toml"
@@ -62,17 +62,17 @@ def main():
     session_token = secrets.token_hex(32)
 
     # Configure the FastAPI app (creates shared store)
-    from app import app, configure, set_event_loop, store as _store_ref
+    from wingsdesk.server.app import app, configure, set_event_loop, store as _store_ref
     configure(config, session_token=session_token)
 
     # Desktop-only UI: a fresh per-port key that only the desktop app can read.
-    import app as _app_module
-    import desktop_gate
+    from wingsdesk.server import app as _app_module
+    from wingsdesk.server import gate as desktop_gate
     _app_module.desktop_key = desktop_gate.new_key()  # saved to disk only after the port is bound
 
     # Share stores with the MCP bridge
-    from app import store, rules, summaries, jobs, room_settings, registry, router as app_router, agents as app_agents, session_engine, session_store
-    import mcp_bridge
+    from wingsdesk.server.app import store, rules, summaries, jobs, room_settings, registry, router as app_router, agents as app_agents, session_engine, session_store
+    from wingsdesk.server import mcp_bridge
     mcp_bridge.store = store
     mcp_bridge.rules = rules
     mcp_bridge.summaries = summaries
@@ -140,7 +140,7 @@ def main():
     async def on_startup():
         set_event_loop(asyncio.get_running_loop())
         if (ROOT / "data/desktop-pairing.json").is_file() and host in ("localhost", "127.0.0.1") and port == 8300:
-            from desktop_setup import start_panel
+            from wingsdesk.approvals.setup import start_panel
             app.state.owner_panel = await start_panel(ROOT)
         # Resume any sessions that were active before restart
         if session_engine:
@@ -149,7 +149,7 @@ def main():
     @app.on_event("shutdown")
     async def stop_owner_panel():
         if getattr(app.state, "owner_panel", None):
-            from desktop_setup import stop_panel
+            from wingsdesk.approvals.setup import stop_panel
             await stop_panel(app.state.owner_panel)
 
     # Run web server

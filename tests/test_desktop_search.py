@@ -5,9 +5,9 @@ from pathlib import Path
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
-import desktop_search
-from jobs import JobStore
-from store import MessageStore
+from wingsdesk.server import search as desktop_search
+from wingsdesk.server.jobs import JobStore
+from wingsdesk.server.store import MessageStore
 
 
 class SearchTests(unittest.TestCase):
@@ -42,6 +42,15 @@ class SearchTests(unittest.TestCase):
         self.assertEqual(self.query(scope="jobs", agent="raj")["results"][0]["job_id"], 1)
         self.jobs.delete_message(1, 0)
         self.assertFalse(self.query(scope="jobs", agent="raj")["results"])
+
+    def test_out_of_order_and_equal_timestamps(self):
+        self.messages.add("Sam", "Needle", timestamp=900, _bulk=True)
+        for _ in range(80):
+            latest = self.messages.add("Raj", "Needle", timestamp=250, _bulk=True)
+        hits = self.query(q="needle")
+        self.assertEqual([h["timestamp"] for h in hits["results"][:4]], [900, 400, 300, 250])
+        self.assertEqual(hits["results"][3]["id"], latest["id"])
+        self.assertTrue(hits["more"])
 
     def test_cap(self):
         for i in range(80):

@@ -15,7 +15,34 @@ ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-from wrapper import _write_json_mcp_settings  # noqa: E402
+from wingsdesk.agents.wrapper import _write_json_mcp_settings  # noqa: E402
+
+
+class RelayConfigTests(unittest.TestCase):
+    def test_provider_configs_use_relay_and_preserve_project_servers(self):
+        from wingsdesk.agents.wrapper import _build_provider_launch
+        relay = "http://127.0.0.1:43210/mcp"
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            project = {"other": {"command": "example"}}
+            (root / ".mcp.json").write_text(json.dumps({"mcpServers": project}))
+            for name in ("claude", "kimi", "gemini", "kilo", "codex"):
+                with self.subTest(name=name):
+                    args, _, env, file = _build_provider_launch(
+                        agent=name, agent_cfg={"command": name}, instance_name=name,
+                        data_dir=root, proxy_url=relay, extra_args=[], env={},
+                        token="test-token", project_dir=root)
+                    if name == "codex":
+                        self.assertIn(relay, " ".join(args))
+                        continue
+                    if name == "kilo":
+                        entry = json.loads(env["KILO_CONFIG_CONTENT"])["mcp"]["agentchattr"]
+                    else:
+                        servers = json.loads(file.read_text())["mcpServers"]
+                        self.assertEqual(servers["other"]["command"], "example")
+                        entry = servers["agentchattr"]
+                    self.assertEqual(entry.get("url", entry.get("httpUrl")), relay)
+                    self.assertEqual(entry["headers"]["Authorization"], "Bearer test-token")
 
 
 class JsonMcpSettingsTests(unittest.TestCase):

@@ -2,7 +2,7 @@ import os
 import unittest
 from unittest.mock import patch
 
-import desktop_agents as da
+from wingsdesk.desktop import agents as da
 
 
 class NativeLaunchTests(unittest.TestCase):

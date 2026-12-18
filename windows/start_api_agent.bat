@@ -39,5 +39,5 @@ if %errorlevel% neq 0 (
     goto :wait_server
 )
 
-python wrapper_api.py %AGENT_NAME%
+python -m wingsdesk.agents.wrapper_api %AGENT_NAME%
 pause

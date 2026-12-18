@@ -6,9 +6,9 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-import config_loader
-import desktop_agents
-import desktop_workspaces as ws
+from wingsdesk.server import config as config_loader
+from wingsdesk.desktop import agents as desktop_agents
+from wingsdesk.desktop import workspaces as ws
 
 
 class WorkspaceTests(unittest.TestCase):

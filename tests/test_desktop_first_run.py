@@ -4,8 +4,8 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-import config_loader
-import desktop_first_run as setup
+from wingsdesk.server import config as config_loader
+from wingsdesk.desktop import first_run as setup
 
 
 class FirstRun(unittest.TestCase):
@@ -30,12 +30,13 @@ class FirstRun(unittest.TestCase):
 
 class ApprovalOfferTests(unittest.TestCase):
     def test_never_offered_unattended(self):
-        import desktop_first_run
+        from wingsdesk.desktop import first_run as desktop_first_run
         self.assertFalse(desktop_first_run.offer_approvals(no_launch=True))
 
     def test_offered_once_on_capable_desktop(self):
         from unittest import mock
-        import desktop_first_run, desktop_setup
+        from wingsdesk.desktop import first_run as desktop_first_run
+        from wingsdesk.approvals import setup as desktop_setup
         with mock.patch.object(desktop_setup, "available", return_value=True):
             with mock.patch.object(desktop_setup, "MARKER", Path("/nonexistent/marker")):
                 self.assertTrue(desktop_first_run.offer_approvals())

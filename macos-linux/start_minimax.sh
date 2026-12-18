@@ -71,4 +71,4 @@ if ! is_server_running; then
     done
 fi
 
-.venv/bin/python wrapper_api.py minimax
+.venv/bin/python -m wingsdesk.agents.wrapper_api minimax

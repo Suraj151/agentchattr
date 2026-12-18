@@ -1,0 +1,1 @@
+"""WingsDesk application code."""

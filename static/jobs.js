@@ -1138,7 +1138,7 @@ function appendJobMessage(msg) {
         div.innerHTML = `
             <div class="job-msg-header">
                 <span class="suggestion-pill">Suggestion</span>
-                <span class="job-msg-sender" style="color: ${senderColor}">${window.escapeHtml(msg.sender)}</span>
+                <span class="job-msg-sender" style="color: ${window.readableColor(senderColor)}">${window.escapeHtml(msg.sender)}</span>
                 <span class="job-msg-time">${msg.time || ''}</span>
                 ${deleteActionHtml}
             </div>
@@ -1159,7 +1159,7 @@ function appendJobMessage(msg) {
         }
         div.innerHTML = `
             <div class="job-msg-header">
-                <span class="job-msg-sender" style="color: ${senderColor}">${window.escapeHtml(msg.sender)}</span>
+                <span class="job-msg-sender" style="color: ${window.readableColor(senderColor)}">${window.escapeHtml(msg.sender)}</span>
                 <span class="job-msg-time">${msg.time || ''}</span>
                 ${deleteActionHtml}
             </div>

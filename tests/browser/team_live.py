@@ -1,7 +1,7 @@
 """Team room end to end, no mocks: two isolated installations (host and guest, each its own temp HOME, data and
 run.py) and a real team_host.py, driven through the Team panel in two headless Chromes.
 
-Host: Team -> Host a team here -> Invite. Guest: Team -> paste invite -> name -> Join. Then: both rosters show both
+Host: Team -> Start a team -> Invite. Guest: Team -> paste invite -> name -> Join. Then: both rosters show both
 people; guest shares a running agent with one toggle and the host sees guest/claude; messages flow both ways
 exactly once; guest leaves and drops from the host's roster.
 Run: ../../.tools/desktop-qt/bin/python team_live.py
@@ -76,7 +76,7 @@ def main():
             # Guest shares its running agent with one toggle; the host sees Raj/<agent>.
             guest.wait("document.querySelectorAll('#team-agentlist input[type=checkbox]').length >= 1", "guest agent toggles")
             guest.js("document.querySelector('#team-agentlist input[type=checkbox]').click()")
-            host.wait("[...document.querySelectorAll('.team-agent-chip')].some(e => e.textContent.startsWith('Raj/'))", "shared agent on host", tries=400)
+            host.wait("[...document.querySelectorAll('.team-agent-chip')].some(e => e.title.startsWith('Raj/'))", "shared agent on host", tries=400)
 
             # Messages both ways, exactly once.
             type_into(guest, "#team-input", "hello from raj")

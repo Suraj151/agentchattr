@@ -89,15 +89,15 @@ class SettingsDialogMarkupTests(unittest.TestCase):
 
 class DesktopMenuTests(unittest.TestCase):
     def test_settings_menu_item_and_action(self):
-        import desktop_actions
-        src = (ROOT / "desktop_actions.py").read_text(encoding="utf8")
+        from wingsdesk.desktop import actions as desktop_actions
+        src = (ROOT / "wingsdesk/desktop/actions.py").read_text(encoding="utf8")
         self.assertIn('"Settings…"', src)
         self.assertIn('QKeySequence("Ctrl+,")', src)
         action = next(a for a in desktop_actions.ACTIONS if a.control == "settings-toggle")
         self.assertEqual(action.label, "Open settings")
 
     def test_notifications_switch_updates_tray(self):
-        import desktop_ui as du
+        from wingsdesk.desktop import ui as du
 
         class Tray:
             available = True

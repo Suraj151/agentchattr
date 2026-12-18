@@ -7,7 +7,7 @@ import unittest
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-import install_desktop as install
+from wingsdesk.desktop import installer as install
 
 
 @unittest.skipUnless(sys.platform.startswith("linux"), "Linux desktop entries")

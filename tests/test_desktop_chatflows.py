@@ -10,7 +10,7 @@ import time
 import unittest
 from unittest.mock import patch
 
-import desktop
+from wingsdesk.desktop import main as desktop
 
 
 @unittest.skipUnless(os.environ.get("AGENTCHATTR_TEST_LOCAL_SERVER") == "1", "local server smoke opt-in")

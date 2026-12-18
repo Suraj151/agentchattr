@@ -5,7 +5,7 @@ from pathlib import Path
 from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
-import claude_live_permissions as clp
+from wingsdesk.approvals import claude_live_permissions as clp
 
 CYCLE = ["manual", "acceptEdits", "plan", "auto"]
 LABEL = dict(clp._LABELS)
@@ -43,7 +43,7 @@ class FakePane:
 def run(pane, mode, **kw):
     approvals = types.SimpleNamespace(parse_prompt=lambda provider, screen: None)
     wrapper = types.SimpleNamespace(_owned_pane=lambda identity: "%1" if identity else None)
-    with mock.patch.dict(sys.modules, {"approvals": approvals, "wrapper_unix": wrapper}), \
+    with mock.patch("wingsdesk.approvals.requests", approvals, create=True), mock.patch("wingsdesk.agents.wrapper_unix", wrapper, create=True), mock.patch.dict(sys.modules, {"wingsdesk.approvals.requests": approvals, "wingsdesk.agents.wrapper_unix": wrapper}), \
             mock.patch.object(clp, "_tmux", pane.tmux), mock.patch.object(clp, "_WAIT", .3), \
             mock.patch.object(clp.time, "sleep", lambda s: None):
         return clp.apply_mode(b"1 $1 %1 2", mode, **kw)
@@ -92,7 +92,7 @@ class ApplyMode(unittest.TestCase):
         pane = FakePane()
         approvals = types.SimpleNamespace(parse_prompt=lambda p, s: None)
         wrapper = types.SimpleNamespace(_owned_pane=lambda identity: None)
-        with mock.patch.dict(sys.modules, {"approvals": approvals, "wrapper_unix": wrapper}), \
+        with mock.patch("wingsdesk.approvals.requests", approvals, create=True), mock.patch("wingsdesk.agents.wrapper_unix", wrapper, create=True), mock.patch.dict(sys.modules, {"wingsdesk.approvals.requests": approvals, "wingsdesk.agents.wrapper_unix": wrapper}), \
                 mock.patch.object(clp, "_tmux", pane.tmux):
             self.assertEqual(clp.apply_mode(b"x", "plan"), "unavailable")
         self.assertEqual(pane.keys, [])

@@ -92,6 +92,7 @@ class LiveRoom:
         self.home, self.tmp = home, tmp
         port, http_port, sse_port = free_port(), free_port(), free_port()
         self.base = f"http://127.0.0.1:{port}"
+        self.mcp_url = f"http://127.0.0.1:{http_port}/mcp"
         env = dict(os.environ, AGENTCHATTR_SKIP_TOOL_CHECK="1", HOME=str(home))
         self.server = subprocess.Popen(
             [sys.executable, "run.py", "--port", str(port), "--mcp-http-port", str(http_port),
@@ -99,14 +100,22 @@ class LiveRoom:
             cwd=ROOT, env=env, stdout=subprocess.DEVNULL, stderr=open(tmp / "server.err", "w"))
         self.chrome = None
         try:
+            # The bare root deliberately returns 403. Check readiness with
+            # the temporary room's own key instead of waiting all 150 retries.
+            key_file = home / ".local" / "state" / "agentchattr" / f"desktop-{port}.key"
             for _ in range(150):
                 try:
-                    urlopen(self.base + "/", timeout=1).read()
+                    key = key_file.read_text().strip()
+                    req = Request(self.base + "/", headers={"x-agentchattr-desktop": key})
+                    with urlopen(req, timeout=1) as response:
+                        response.read()
                     break
                 except OSError:
                     if self.server.poll() is not None:
                         raise RuntimeError("server exited: " + (tmp / "server.err").read_text()[-2000:])
                     time.sleep(.2)
+            else:
+                raise TimeoutError("Temporary desktop server did not become ready")
             self.chrome = subprocess.Popen([chrome, "--headless", "--mute-audio", "--remote-debugging-port=0",
                                             f"--user-data-dir={self._profile.name}", "--no-first-run",
                                             "--js-flags=--expose-gc", "about:blank"], stderr=subprocess.DEVNULL)
@@ -122,7 +131,6 @@ class LiveRoom:
             self.events = []
             self.call("Page.enable")
             self.call("Network.enable")
-            key = (home / ".local" / "state" / "agentchattr" / f"desktop-{port}.key").read_text().strip()
             self.call("Network.setExtraHTTPHeaders", headers={"x-agentchattr-desktop": key})
             self.resize(self.width, self.height)
         except BaseException:

@@ -51,7 +51,7 @@ window.beginActivity = function (text) {
     notice.setAttribute('role', 'status');
     notice.textContent = text;
     const timer = setTimeout(() => {
-        (document.querySelector('dialog[open]') || document.body).appendChild(notice);
+        (window.toastStack?.() || document.querySelector('dialog[open]') || document.body).appendChild(notice);
     }, 200);
     return () => { clearTimeout(timer); notice.remove(); };
 };

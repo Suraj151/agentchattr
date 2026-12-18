@@ -90,7 +90,7 @@ def main():
         room.js("document.querySelector('.changes-close').click()")
         room.wait("!document.querySelector('.changes-diff')", "diff closed")
         room.js("[...document.querySelectorAll('.changes-agent')][1].click()")
-        room.wait("document.querySelector('.changes-error')?.textContent.includes('not a Git working tree')", "409 message")
+        room.wait("document.querySelector('.changes-error')?.textContent.includes('does not use Git')", "409 message")
 
         # Close the panel; phone layout covers the screen when open.
         room.js("document.querySelector('#changes-panel .changes-x').click()")

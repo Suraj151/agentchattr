@@ -43,6 +43,7 @@ function renderChannelTabs() {
         const tab = document.createElement('button');
         tab.className = 'channel-tab' + (name === window.activeChannel ? ' active' : '');
         tab.dataset.channel = name;
+        tab.title = '#' + name;
 
         const label = document.createElement('span');
         label.className = 'channel-tab-label';
@@ -100,6 +101,20 @@ function renderChannelTabs() {
     }
 
     container.scrollLeft = scrollLeft;
+    // The open channel may sit past the edge (after a reload, or when it was just created): bring it into view once.
+    if (container.dataset.shown !== window.activeChannel) {
+        container.dataset.shown = window.activeChannel;
+        container.querySelector('.channel-tab.active')?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+    }
+    if (!container._wheel) {
+        // The row has no visible scrollbar; a normal mouse wheel moves it.
+        container._wheel = true;
+        container.addEventListener('wheel', (e) => {
+            if (e.deltaX || !e.deltaY || container.scrollWidth <= container.clientWidth) return;
+            e.preventDefault();
+            container.scrollLeft += e.deltaY;
+        }, { passive: false });
+    }
     renderChannelSidebar();
 }
 
@@ -119,6 +134,7 @@ function renderChannelSidebar() {
         const row = document.createElement('button');
         row.className = 'channel-sidebar-row' + (name === window.activeChannel ? ' active' : '');
         row.dataset.channel = name;
+        row.title = '#' + name;
 
         const label = document.createElement('span');
         label.className = 'channel-sidebar-row-label';
@@ -193,7 +209,7 @@ function _showSidebarRenameDialog(oldName) {
     confirm.title = 'Rename';
     confirm.onclick = () => {
         const newName = input.value.trim().toLowerCase();
-        if (!newName || !/^[a-z0-9][a-z0-9\-]{0,19}$/.test(newName)) return;
+        if (newName !== oldName && !_channelNameOk(newName)) { input.focus(); return; }
         if (newName !== oldName) {
             window.ws.send(JSON.stringify({ type: 'channel_rename', old_name: oldName, new_name: newName }));
             if (window.activeChannel === oldName) {
@@ -289,8 +305,10 @@ function switchChannel(name) {
     window.Activity?.render();
     const prevChannel = window.activeChannel;
     // Save top-visible message ID for current channel
-    const topId = _getTopVisibleMsgId();
+    // (only while reading history: someone at the bottom comes back to the newest message)
+    const topId = autoScroll ? null : _getTopVisibleMsgId();
     if (topId) _channelScrollMsg[window.activeChannel] = topId;
+    else delete _channelScrollMsg[window.activeChannel];
     window._setActiveChannel(name);
     // Swap the sticky @-mention toggles to this channel's remembered set
     if (window._onChannelSwitchMentions) window._onChannelSwitchMentions(prevChannel, name);
@@ -307,12 +325,14 @@ function switchChannel(name) {
         const el = document.querySelector(`.message[data-id="${savedId}"]`);
         if (el) {
             window.revealMessage?.(el);
-            el.scrollIntoView({ block: 'start' });
+            autoScroll = false;
+            el.scrollIntoView({ block: 'start', behavior: 'instant' });
             if (typeof dayFloatRefresh === 'function') dayFloatRefresh();
             return;
         }
     }
-    window.scrollToBottom();
+    autoScroll = true;
+    window.scrollToBottom(true);
     if (typeof dayFloatRefresh === 'function') dayFloatRefresh();
 }
 
@@ -366,7 +386,8 @@ function showChannelCreateDialog() {
     confirm.className = 'confirm-btn';
     confirm.innerHTML = '&#10003;';
     confirm.title = 'Create';
-    confirm.onclick = () => { _submitInlineCreate(input, wrapper); if (addBtn) addBtn.style.display = ''; };
+    const submit = () => { _submitInlineCreate(input, wrapper); if (addBtn && !wrapper.isConnected) addBtn.style.display = ''; };
+    confirm.onclick = submit;
     wrapper.appendChild(confirm);
 
     const cancel = document.createElement('button');
@@ -377,7 +398,7 @@ function showChannelCreateDialog() {
     wrapper.appendChild(cancel);
 
     input.addEventListener('keydown', (e) => {
-        if (e.key === 'Enter') { e.preventDefault(); _submitInlineCreate(input, wrapper); if (addBtn) addBtn.style.display = ''; }
+        if (e.key === 'Enter') { e.preventDefault(); submit(); }
         if (e.key === 'Escape') cleanup();
     });
     input.addEventListener('input', () => {
@@ -388,10 +409,17 @@ function showChannelCreateDialog() {
     input.focus();
 }
 
+/** Say why a name is refused; the box used to do nothing at all. */
+function _channelNameOk(name) {
+    const problem = !/^[a-z0-9][a-z0-9\-]{0,19}$/.test(name) ? 'Start the channel name with a letter or number.'
+        : window.channelList.includes(name) ? 'There is already a channel called #' + name + '.' : '';
+    if (problem) showToast(problem, 'error');
+    return !problem;
+}
+
 function _submitInlineCreate(input, wrapper) {
     const name = input.value.trim().toLowerCase();
-    if (!name || !/^[a-z0-9][a-z0-9\-]{0,19}$/.test(name)) return;
-    if (window.channelList.includes(name)) { input.focus(); return; }
+    if (!_channelNameOk(name)) { input.focus(); return; }
     window._setPendingChannelSwitch(name);
     window.ws.send(JSON.stringify({ type: 'channel_create', name }));
     wrapper.remove();
@@ -433,7 +461,7 @@ function showChannelRenameDialog(oldName) {
     confirm.title = 'Rename';
     confirm.onclick = () => {
         const newName = input.value.trim().toLowerCase();
-        if (!newName || !/^[a-z0-9][a-z0-9\-]{0,19}$/.test(newName)) return;
+        if (newName !== oldName && !_channelNameOk(newName)) { input.focus(); return; }
         if (newName !== oldName) {
             window.ws.send(JSON.stringify({ type: 'channel_rename', old_name: oldName, new_name: newName }));
             if (window.activeChannel === oldName) {
