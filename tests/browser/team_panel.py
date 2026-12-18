@@ -115,6 +115,24 @@ def main():
         room.js("[...document.querySelectorAll('.team-invitebox button')].find(b => b.textContent.includes('Invite')).click()")
         room.wait("document.querySelector('.team-invite input')?.value === 'http://127.0.0.1:8310/#abc123'", "invite")
         assert "computer only" in room.js("document.querySelector('.team-invite').innerText")
+        # Copy as the desktop window does it: the Clipboard API never answers there.
+        room.js('''document.documentElement.classList.add('desktop');
+            Object.defineProperty(navigator, 'clipboard', {configurable: true, value: {writeText: () => new Promise(() => {})}});
+            window.realExec = document.execCommand;
+            document.execCommand = () => {
+                const e = new ClipboardEvent('copy', {clipboardData: new DataTransfer(), cancelable: true});
+                document.dispatchEvent(e);
+                window.copied = e.clipboardData.getData('text/plain');
+                return true;
+            };
+            document.querySelector('.team-invite button').click()''')
+        room.wait("document.querySelector('.team-invite button').textContent === 'Copied'", "copied notice")
+        assert room.js("window.copied") == 'http://127.0.0.1:8310/#abc123'
+        room.wait("document.querySelector('.team-invite button').textContent === 'Copy'", "copy again")
+        room.js("document.execCommand = () => false; document.querySelector('.team-invite button').click()")
+        room.wait("document.querySelector('.team-invite button').textContent === 'Press Ctrl+C'", "copy refused notice")
+        assert room.js("(i => i.selectionEnd - i.selectionStart === i.value.length)(document.querySelector('.team-invite input'))")
+        room.js("document.execCommand = window.realExec; document.documentElement.classList.remove('desktop')")
 
         # Leave failing keeps the panel joined with a retry message.
         room.js("__team.failLeave = true")

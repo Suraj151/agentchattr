@@ -97,7 +97,7 @@
                 copy.type = 'button';
                 copy.onclick = async () => {
                     try {
-                        await navigator.clipboard.writeText(draft.value);
+                        await copyChatContent(draft.value);
                         copy.textContent = 'Copied';
                     } catch (_) {
                         draft.select();

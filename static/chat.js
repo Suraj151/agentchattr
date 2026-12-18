@@ -3161,19 +3161,22 @@ async function copyChatContent(text, html = '') {
             document.removeEventListener('copy', populate, true);
         }
     }
+    // A blocked request can stay unanswered, so do not wait for it forever.
+    const answered = request => Promise.race([request,
+        new Promise((_, reject) => setTimeout(reject, 1500, Error('Clipboard did not answer')))]);
     const desktop = document.documentElement.classList.contains('desktop');
     if (desktop && copyDuringClick()) return;
     try {
         if (html && navigator.clipboard?.write && window.ClipboardItem) {
-            await navigator.clipboard.write([new ClipboardItem({
+            await answered(navigator.clipboard.write([new ClipboardItem({
                 'text/html': new Blob([html], {type: 'text/html'}),
                 'text/plain': new Blob([text], {type: 'text/plain'}),
-            })]);
+            })]));
             return;
         }
     } catch { /* Some browsers allow only plain text. */ }
     try {
-        await navigator.clipboard.writeText(text);
+        await answered(navigator.clipboard.writeText(text));
     } catch (error) {
         if (desktop || !copyDuringClick()) throw error;
     }

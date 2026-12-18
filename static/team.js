@@ -846,8 +846,12 @@
         code.setAttribute('aria-label', 'Invite to send');
         code.onfocus = () => code.select();
         const copy = button('Copy', 'team-secondary', async () => {
-            try { await navigator.clipboard.writeText(code.value); copy.textContent = 'Copied'; }
-            catch (_) { code.focus(); copy.textContent = 'Press Ctrl+C'; }
+            try {
+                await copyChatContent(code.value);
+                copy.textContent = 'Copied';
+                window.showToast?.('Invite copied');
+            } catch (_) { code.focus(); code.select(); copy.textContent = 'Press Ctrl+C'; }
+            setTimeout(() => { copy.textContent = 'Copy'; }, 3000);
         });
         w.append(code, copy);
         if (isLoopback(S.room && S.room.host) || isLoopback(code.value)) w.append(el('p', 'team-note', 'Works on this computer only. Teammates on other computers cannot use it yet.'));

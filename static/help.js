@@ -62,8 +62,9 @@
                     const code = el('code', null, part.slice(1, -1));
                     code.title = 'Click to copy';
                     code.tabIndex = 0;
-                    const copy = () => navigator.clipboard?.writeText(code.textContent).then(
-                        () => window.showToast?.('Copied'), () => {});
+                    const copy = () => copyChatContent(code.textContent).then(
+                        () => window.showToast?.('Copied'),
+                        () => window.showToast?.('Copy failed. Select the text and press Ctrl+C.', 'error'));
                     code.onclick = copy;
                     code.onkeydown = e => { if (e.key === 'Enter') copy(); };
                     li.append(code);
@@ -104,10 +105,11 @@
         const actions = el('div', 'help-actions');
         const copy = el('button', null, 'Copy details');
         copy.type = 'button';
-        copy.onclick = () => navigator.clipboard?.writeText(info ? ['WingsDesk ' + info.current,
+        copy.onclick = () => copyChatContent(info ? ['WingsDesk ' + info.current,
             info.revision && 'revision ' + info.revision, info.branch && 'branch ' + info.branch,
             info.install && 'install ' + info.install, info.python && 'python ' + info.python].filter(Boolean).join('\n') : 'WingsDesk')
-            .then(() => window.showToast?.('Details copied'), () => {});
+            .then(() => window.showToast?.('Details copied'),
+                () => window.showToast?.('Copy failed. Select the text and press Ctrl+C.', 'error'));
         const check = el('button', null, 'Check for updates');
         check.type = 'button';
         check.onclick = () => { about.d.close(); openUpdate(true); };

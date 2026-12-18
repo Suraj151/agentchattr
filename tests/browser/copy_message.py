@@ -44,6 +44,16 @@ target = QtWidgets.QPlainTextEdit()
 target.paste()
 assert target.toPlainText() == '**hello** Ω', repr(target.toPlainText())
 assert '<strong>hello</strong>' in app.clipboard().mimeData().html()
+# Plain text, as the Team invite, Help and Changes buttons send it.
+js("""document.querySelector('.bubble-copy').onclick = async () => {
+    try { await copyChatContent('http://127.0.0.1:8310#invite'); window.done = 'ok'; } catch (_) { window.done = 'failed'; }
+}""")
+click()
+wait(lambda: js("window.done"))
+assert js("window.done") == 'ok'
+assert app.clipboard().text() == 'http://127.0.0.1:8310#invite', repr(app.clipboard().text())
+print('Qt plain text copy passed')
+js("document.querySelector('.bubble-copy').onclick = event => copyMessage(1, event)")
 js("document.execCommand=()=>false; Object.defineProperty(navigator,'clipboard',{configurable:true,value:undefined})")
 click()
 wait(lambda: js("!!document.querySelector('.toast--error')"))
