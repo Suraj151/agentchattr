@@ -184,6 +184,12 @@ tools, in the dedicated room; commands and file edits still ask). Installs from
 before this question are asked once, the next time you start an agent. Change it
 later with `desktop_setup.py --chat-access on` or `off`, then restart the agents.
 
+**Agents → Current permissions → Change permissions…** opens a native chooser for the selected running agent on macOS or Linux. Wait until the agent is idle, leave its terminal input empty and choose a mode. The app targets only that agent and keeps its conversation open. No change is saved to the next-launch preset.
+
+- **Codex** offers Ask for approval, Approve for me, Full Access and Read Only. Full Access allows file changes outside the workspace and network access without approval. Confirm or cancel the separate warning in the Codex terminal. Incoming chat prompts wait while the permission menu is open.
+- **Claude Code** offers modes supported by its running terminal. A standard launch cannot enable bypass permissions on demand.
+- Check the terminal for the active mode. The dashboard shows the requested mode while it waits for Codex to report effective permissions on the next turn. For agents launched before this feature was installed, use the CLI controls or relaunch once through Workspace after saving your work.
+
 **Agents → Next launch** sets each agent's model and permission preset. The
 presets offered never include bypass or skip-permissions modes. Changes take
 effect the next time that agent starts.

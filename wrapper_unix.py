@@ -130,7 +130,9 @@ def _wait_for_model_choice(identity, stop_requested):
                                 capture_output=True, timeout=TMUX_COMMAND_TIMEOUT)
         if result.returncode:
             return False
-        if not model_menu(result.stdout.decode("utf-8", "replace")):
+        from codex_live_permissions import menu_open
+        screen = result.stdout.decode("utf-8", "replace")
+        if not model_menu(screen) and not menu_open(screen):
             return True
         time.sleep(1)
     return False
@@ -358,6 +360,27 @@ def run_agent(
         with input_lock:
             return deliver_locked(text)
 
+    def permissions(mode):
+        provider = Path(command).stem.lower()
+        if provider == "codex":
+            from codex_live_permissions import apply_mode
+        elif provider == "claude":
+            if any(arg.split("=", 1)[0] in ("--allow-dangerously-skip-permissions",
+                                             "--dangerously-skip-permissions") for arg in extra_args):
+                return "unavailable"
+            if mode not in ("manual", "acceptEdits", "plan", "auto"):
+                return "unavailable"
+            from claude_live_permissions import apply_mode
+        else:
+            return "unavailable"
+        if not input_lock.acquire(blocking=False):
+            return "busy"
+        try:
+            return apply_mode(identity, mode)
+        finally:
+            input_lock.release()
+
+    deliver.permissions = permissions
     deliver.compact = compact
 
     def deliver_locked(text):

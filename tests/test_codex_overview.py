@@ -161,8 +161,17 @@ class CodexOverviewTests(unittest.TestCase):
         out = self.snapshot()
         self.assertEqual(out["children"][0]["state"], "tool")
         self.assertLessEqual(set(out["children"][0]), {"name", "state", "updated"})
-        self.assertLessEqual(set(out), {"state", "updated", "model", "permissions", "capacity",
+        self.assertLessEqual(set(out), {"state", "updated", "model", "permissions", "permission_turn", "capacity",
                                         "tokens", "weekly_left", "reset", "children"})
+
+    def test_permission_turn_changes_without_exposing_the_turn_id(self):
+        _, path = self.session()
+        self.append(path, "turn_context", turn_id="private-one")
+        before = self.snapshot()["permission_turn"]
+        self.append(path, "turn_context", turn_id="private-two")
+        after = self.snapshot()["permission_turn"]
+        self.assertNotEqual(before, after)
+        self.assertNotIn("private", before + after)
 
     def test_partial_ending_and_corrupt_line_preserve_completed_record(self):
         _, path = self.session()

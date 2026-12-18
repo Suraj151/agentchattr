@@ -148,6 +148,7 @@ class Switch:
         self.ticket = None
         self.next_session = None
         self.compact = None
+        self.permissions = None
 
     def requested(self):
         if self.next_session is not None:
@@ -166,9 +167,16 @@ class Switch:
             except OSError:
                 return False
             self.ticket = ticket
+            if self.permissions:
+                try:
+                    ticket.with_suffix(".live-ready").touch(mode=0o600, exist_ok=False)
+                except OSError:
+                    self.permissions = None
         if self.compact and not ticket.with_suffix(".switch").exists():
             from desktop_compact import consume
             consume(ticket, self.compact)
+            if self.permissions:
+                consume(ticket, self.permissions, permissions=True)
         request = ticket.with_suffix(".switch")
         if not request.is_file() or request.is_symlink():
             return False
@@ -191,6 +199,8 @@ class Switch:
     def close(self):
         if self.ticket:
             self.ticket.with_suffix(".compact").unlink(missing_ok=True)
+            self.ticket.with_suffix(".permissions").unlink(missing_ok=True)
+            self.ticket.with_suffix(".live-ready").unlink(missing_ok=True)
             self.ticket.unlink(missing_ok=True)
             self.ticket.with_suffix(".switch").unlink(missing_ok=True)
             self.ticket = None
@@ -283,6 +293,7 @@ def run_managed(run_agent, options, control, provider, folder, initial):
         nonlocal delivery, watching
         delivery = send
         switch.compact = getattr(send, "compact", None)
+        switch.permissions = getattr(send, "permissions", None)
         ready.set()
         if not watching:
             options["start_watcher"](dispatch)

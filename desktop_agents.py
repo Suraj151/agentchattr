@@ -325,6 +325,28 @@ def add_stop_menu(menu, ui):
         requested = QtCore.Signal(str, str)
         switching = QtCore.Signal(str, str)
         compact = QtCore.Signal(str, str, object)
+        permissions = QtCore.Signal(str, str, object)
+
+        @QtCore.Slot(str, str, object)
+        def choose_permissions(self, name, expected, future):
+            from desktop_compact import idle
+            if getattr(self, "busy", False) or not idle(ui, name, expected):
+                future.set_result(None)
+                return
+            self.busy = True
+            try:
+                provider = live_instances(ui.data_dir).get(name, {}).get("base")
+                if provider == "codex":
+                    from codex_live_permissions import choose
+                elif provider == "claude":
+                    from claude_live_permissions import choose
+                else:
+                    return
+                future.set_result(choose(ui.window.native, name))
+            finally:
+                if not future.done():
+                    future.set_result(None)
+                self.busy = False
 
         @QtCore.Slot(str, str, object)
         def confirm_compact(self, name, expected, future):
@@ -397,6 +419,7 @@ def add_stop_menu(menu, ui):
     bridge.requested.connect(bridge.review)
     bridge.switching.connect(bridge.switch)
     bridge.compact.connect(bridge.confirm_compact)
+    bridge.permissions.connect(bridge.choose_permissions)
     ui.stop_bridge = bridge
     submenu = menu.addMenu("Stop agent")
     def refresh():

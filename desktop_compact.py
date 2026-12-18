@@ -1,4 +1,4 @@
-"""One fixed, locally confirmed action for an idle managed tmux pane."""
+"""Locally confirmed actions for an idle managed tmux pane."""
 from pathlib import Path
 import os
 import re
@@ -15,47 +15,52 @@ def idle(ui, name, token):
             and any(a.name == name and a.state == "idle" for a in ui.snapshot.agents))
 
 
-def submit(ui, name, token, ticket, nonce):
+def submit(ui, name, token, ticket, nonce, mode=None):
     """Run on the API worker, never block the Qt event loop."""
     if not idle(ui, name, token):
         return "busy"
     if ticket.is_symlink() or ticket.read_text("ascii") != nonce:
         return "unavailable"
     key = secrets.token_hex(16)
-    request = ticket.with_suffix(".compact")
+    request = ticket.with_suffix(".permissions" if mode else ".compact")
+    payload = nonce + ":" + key + (":" + mode if mode else "")
     reply = ticket.with_suffix("." + key)
     fd, temp = tempfile.mkstemp(dir=ticket.parent)
     try:
         with os.fdopen(fd, "w") as out:
-            out.write(nonce + ":" + key)
+            out.write(payload)
         os.link(temp, request)
     finally:
         Path(temp).unlink(missing_ok=True)
     try:
-        for _ in range(60):
+        for _ in range(160 if mode else 60):
             time.sleep(.1)
             if reply.is_file() and not reply.is_symlink():
                 value = reply.read_text("ascii")
-                return value if value in ("sent", "busy", "unavailable") else "unconfirmed"
+                if not value:
+                    continue
+                return value if value in ("sent", "busy", "unavailable", "confirm") else "unconfirmed"
         return "unconfirmed"
     finally:
         if request.exists() and not request.is_symlink():
-            if request.read_text("ascii") == nonce + ":" + key:
+            if request.read_text("ascii") == payload:
                 request.unlink(missing_ok=True)
         reply.unlink(missing_ok=True)
 
 
-def consume(ticket, callback):
-    request = ticket.with_suffix(".compact")
+def consume(ticket, callback, *, permissions=False):
+    request = ticket.with_suffix(".permissions" if permissions else ".compact")
     if not request.is_file() or request.is_symlink():
         return
     try:
-        if request.stat().st_size != 65 or time.time() - request.stat().st_mtime > 4:
+        if request.stat().st_size > 100 or time.time() - request.stat().st_mtime > 4:
             return
-        nonce, key = request.read_text("ascii").split(":")
-        if nonce != ticket.read_text("ascii") or not re.fullmatch("[0-9a-f]{32}", key):
+        nonce, key, *args = request.read_text("ascii").split(":")
+        if len(args) != int(permissions) or (permissions and not re.fullmatch("[a-zA-Z0-9_-]{1,32}", args[0])):
             return
-        outcome = callback()
+        if not re.fullmatch("[0-9a-f]{32}", nonce) or nonce != ticket.read_text("ascii") or not re.fullmatch("[0-9a-f]{32}", key):
+            return
+        outcome = callback(*args)
         with ticket.with_suffix("." + key).open("x", encoding="ascii") as out:
             out.write(outcome)
     except (OSError, ValueError, subprocess.SubprocessError):
@@ -65,9 +70,15 @@ def consume(ticket, callback):
 
 
 def compact_pane(identity, provider):
+    return send_slash(identity, provider, "/compact")
+
+
+def send_slash(identity, provider, command):
     """Only a verified empty CLI input. Never submit an existing draft or answer a menu."""
     from wrapper_unix import _owned_pane
     from approvals import parse_prompt
+    if command != "/compact" and (command != "/permissions" or provider != "codex"):
+        return "unavailable"
     pane = _owned_pane(identity)
     if not pane or provider not in ("codex", "claude"):
         return "unavailable"
@@ -104,10 +115,10 @@ def compact_pane(identity, provider):
     time.sleep(.12)
     if prompt() != before:
         return "busy"
-    tmux("send-keys", "-t", pane, "-l", "/compact")
+    tmux("send-keys", "-t", pane, "-l", command)
     time.sleep(.2)
     after = prompt()
-    if not after or after[2] != "/compact" or after[0] != after[1] + len("/compact"):
+    if not after or after[2] != command or after[0] != after[1] + len(command):
         return "unconfirmed"
     tmux("send-keys", "-t", pane, "Enter")
     return "sent"

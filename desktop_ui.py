@@ -258,6 +258,13 @@ class DesktopApi:
                            for a in snap.agents]}
 
     def request_compact(self, name):
+        return self._terminal_action(name, False)
+
+    def request_permissions(self, name):
+        # The webview can request the chooser, never supply a permission mode.
+        return self._terminal_action(name, True)
+
+    def _terminal_action(self, name, permissions):
         from concurrent.futures import Future, TimeoutError
         from desktop_agents import control_path, live_instances
         from desktop_compact import idle, submit
@@ -275,12 +282,21 @@ class DesktopApi:
         try:
             if ticket.is_symlink() or not ticket.is_file():
                 return "unavailable"
+            if permissions and not ticket.with_suffix(".live-ready").is_file():
+                return "legacy"
             nonce = ticket.read_text("ascii")
             future = Future()
-            bridge.compact.emit(name, token, future)
-            if not future.result(timeout=90) or not self._trusted():
+            signal = bridge.permissions if permissions else bridge.compact
+            signal.emit(name, token, future)
+            choice = future.result(timeout=90)
+            if not choice or not self._trusted():
                 return "cancelled"
-            return submit(self._ui, name, token, ticket, nonce)
+            if permissions and not isinstance(choice, str):
+                return "unavailable"
+            result = submit(self._ui, name, token, ticket, nonce, choice if permissions else None)
+            if permissions and result in ("sent", "confirm", "unconfirmed"):
+                return {"status": result, "mode": choice}
+            return result
         except (OSError, ValueError, TimeoutError):
             return "unavailable"
 

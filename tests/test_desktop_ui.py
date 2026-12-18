@@ -353,6 +353,7 @@ class ApiTests(unittest.TestCase):
             self.assertFalse(ui.api.request_stop("codex"))
             self.assertFalse(ui.api.request_switch("codex"))
             self.assertEqual(ui.api.request_compact("codex"), "unavailable")
+            self.assertEqual(ui.api.request_permissions("codex"), "unavailable")
             self.assertIsNone(ui.api.status(), bad)
             self.assertIsNone(ui.api.notifications(False), bad)
         self.assertTrue(ui.notifier.enabled)
@@ -366,7 +367,7 @@ class ApiTests(unittest.TestCase):
 
     def test_api_surface_is_minimal(self):
         public = sorted(n for n in dir(du.DesktopApi) if not n.startswith("_"))
-        self.assertEqual(public, ["notifications", "request_compact", "request_stop", "request_switch", "status"])
+        self.assertEqual(public, ["notifications", "request_compact", "request_permissions", "request_stop", "request_switch", "status"])
 
 
 if __name__ == "__main__":

@@ -1,4 +1,5 @@
 """Read only bounded local CLI telemetry. Never expose transcript contents."""
+import hashlib
 import json
 import os
 import re
@@ -67,6 +68,9 @@ def _summary(path, stamp, size):
         for kind, p in _rows(stream.read(512 * 1024)):
             event = p.get("type")
             if kind == "turn_context":
+                # Distinguish a new turn even when the user kept the same permissions.
+                if isinstance(p.get("turn_id"), str):
+                    result["permission_turn"] = hashlib.sha256(p["turn_id"].encode()).hexdigest()[:16]
                 result["model"] = _label(p.get("model"))
                 result["permissions"] = " · ".join(filter(None, (
                     _label((p.get("sandbox_policy") or {}).get("type")),

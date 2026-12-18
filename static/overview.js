@@ -58,6 +58,20 @@
     const pick = document.querySelector('#ov-pick');
     const search = document.querySelector('#ov-search');
     const picklist = document.querySelector('#ov-picklist');
+    const pendingPermissions = new Map();
+    const liveLabels = {
+        codex: {ask: 'Ask for approval', auto: 'Approve for me', full: 'Full Access', read: 'Read Only'},
+        claude: {manual: 'Ask before edits', acceptEdits: 'Accept edits', plan: 'Plan mode', auto: 'Auto'}
+    };
+    function permissionText(a) {
+        const pending = pendingPermissions.get(a.name);
+        if (!pending) return a.permissions || '—';
+        const mode = liveLabels[a.provider]?.[pending.mode] || 'Change';
+        if (pending.status === 'confirm') return mode + ' · Check terminal confirmation';
+        if (pending.status === 'unconfirmed') return mode + ' · Unconfirmed';
+        if (a.provider === 'claude') return mode;
+        return mode + ' · Pending next turn';
+    }
     let selected = null;
     let query = '';
     const needsYou = a => !!(a.approval || a.model_choice || alerts[a.state]);
@@ -328,8 +342,50 @@
         if (a.provider === 'claude' && !Number.isFinite(a.weekly_left))
             box.append(el('small', 'Weekly data appears when Claude Code reports it through the status line.'));
         const line = el('div', 'Current permissions', 'ov-line');
-        line.append(el('strong', a.permissions || '—'));
+        line.append(el('strong', permissionText(a), 'ov-permission-value'));
         box.append(line);
+        if (['codex', 'claude'].includes(a.provider) && a.state !== 'offline' && window.pywebview?.api?.request_permissions) {
+            const change = el('button', 'Change permissions…', 'ov-permissions');
+            change.type = 'button';
+            const feedback = el('p', '', 'ov-live-result');
+            feedback.setAttribute('role', 'status');
+            feedback.hidden = true;
+            change.title = 'Change permissions for this running agent only. Leave the terminal input empty.';
+            change.onclick = async event => {
+                if (!event.isTrusted || change.disabled) return;
+                change.disabled = true;
+                try {
+                    const reply = await window.pywebview.api.request_permissions(a.name);
+                    const result = reply?.status || reply;
+                    if (result === 'cancelled') return;
+                    if (['sent', 'confirm', 'unconfirmed'].includes(result)) {
+                        const current = latest?.find(row => row.name === a.name);
+                        if (current && current.registered_at === a.registered_at &&
+                            current.permissions === a.permissions && current.permission_turn === a.permission_turn) {
+                            pendingPermissions.set(a.name, {status: result, mode: reply?.mode,
+                                previous: a.permissions, turn: a.permission_turn, registered: a.registered_at});
+                            const target = list.querySelector('.ov-permission-value');
+                            if (target && selected === a.name) target.textContent = permissionText(current);
+                        }
+                        refresh();
+                    }
+                    const messages = {
+                        sent: 'Permission selection sent. Check the terminal for the active mode.',
+                        confirm: 'Confirm or cancel the permission warning in the agent terminal.',
+                        busy: 'Wait for the agent to be idle and clear its terminal input.',
+                        legacy: 'This agent predates live controls. Use its terminal or relaunch it once after saving work.',
+                        unavailable: 'This mode is unavailable. Check the terminal and use a supported desktop launch on Linux or macOS.',
+                        unconfirmed: 'Selection unconfirmed. Check the terminal before retrying.'
+                    };
+                    feedback.textContent = messages[result] || messages.unavailable;
+                    feedback.hidden = false;
+                    if (!feedback.isConnected) showToast(feedback.textContent);
+                } catch {
+                    showToast('Could not open live permissions. Check the agent terminal.', 'error');
+                } finally { change.disabled = false; }
+            };
+            box.append(change, feedback);
+        }
         if (['codex', 'claude'].includes(a.provider) && a.state !== 'offline' && window.pywebview?.api?.request_switch) {
             const change = el('button', 'Switch session…', 'ov-switch');
             change.type = 'button';
@@ -658,6 +714,14 @@
             }
             if (!res.ok) throw Error();
             const { agents } = await res.json();
+            for (const [name, pending] of pendingPermissions) {
+                const row = agents.find(a => a.name === name);
+                if (!row || row.state === 'offline' || row.registered_at !== pending.registered ||
+                    (row.permissions && row.permissions !== pending.previous) ||
+                    (row.permission_turn && row.permission_turn !== pending.turn)) {
+                    pendingPermissions.delete(name);
+                }
+            }
             latest = agents;
             document.dispatchEvent(new CustomEvent('agents-overview', {detail: agents}));
             received = new Date();

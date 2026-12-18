@@ -123,7 +123,7 @@ class Fixture(SimpleHTTPRequestHandler):
             now = int(time.time())
             agent = dict(name="codex", provider="codex", label="Codex", state=Fixture.activity, updated=now,
                          model="gpt-6", tokens=100, capacity=1000, weekly_left=60,
-                         permissions="read-only", preset="default",
+                         permissions="read-only", permission_turn=getattr(Fixture, "turn", "first"), preset="default",
                          choices=["default", "workspace-write", "auto-review", "read-only"],
                          children=[dict(name="Probe", state="tool", updated=now)])
             if self.pending.is_set():
@@ -321,13 +321,26 @@ def exercise(ws, url):
         wait_for("!document.querySelector('#ov-pair').hidden && document.querySelector('#ov-pair').textContent.startsWith('Pair to enable')")
         Fixture.expired.clear()
         print("Top-bar pairing and expiry passed", width)
-        evaluate("window.pywebview={api:{request_switch:async name=>{window.switchTarget=name;return true}}}")
+        evaluate("window.pywebview={api:{request_permissions:async name=>{window.permTarget=name;return {status:'sent',mode:'ask'}},request_switch:async name=>{window.switchTarget=name;return true}}}")
         evaluate("document.querySelector('#overview-toggle').click()")
         for _ in range(100):
             text = evaluate("document.querySelector('#agent-overview')?.innerText") or ""
             if "gpt-6" in text:
                 break
             time.sleep(.05)
+        wait_for("!!document.querySelector('.ov-permissions')")
+        evaluate("document.querySelector('.ov-permissions').click()")
+        assert not evaluate("window.permTarget")
+        x,y = evaluate("(() => {const b=document.querySelector('.ov-permissions'); b.scrollIntoView({block:'center'}); const r=b.getBoundingClientRect();return [r.left+r.width/2,r.top+r.height/2]})()")
+        for kind in ("mousePressed", "mouseReleased"):
+            call("Input.dispatchMouseEvent", type=kind, x=x, y=y, button="left", clickCount=1)
+        wait_for("window.permTarget === 'codex'")
+        assert evaluate("document.querySelector('.ov-permissions').textContent") == "Change permissions…"
+        wait_for("document.querySelector('.ov-permission-value').textContent === 'Ask for approval · Pending next turn'")
+        evaluate("window.AgentsPanel.refresh()")
+        wait_for("document.querySelector('.ov-permission-value').textContent.includes('Pending')")
+        Fixture.turn = str(width)
+        wait_for("document.querySelector('.ov-permission-value').textContent === 'read-only'")
         wait_for("!!document.querySelector('.ov-switch')")
         evaluate("document.querySelector('.ov-switch').click()")
         assert not evaluate("window.switchTarget")
