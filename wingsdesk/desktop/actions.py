@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import logging
 from pathlib import Path
 from typing import NamedTuple
 from urllib.parse import urlsplit
@@ -163,7 +164,10 @@ def install(ui):
             app.setWindowIcon(icon)
             parent.setWindowIcon(icon)
         from wingsdesk.desktop.workspaces import position_workspace
-        position_workspace(parent)
+        try:
+            position_workspace(parent)
+        except Exception:  # only a nicety: the chat must open wherever the window is
+            logging.getLogger("agentchattr.desktop").exception("Could not position the window")
         page = parent.webview.page()
         ui.native_access = install_access(page, ui.server_url, getattr(ui.room_server, "guest", False))
         page.setUrl(QtCore.QUrl(ui.server_url))

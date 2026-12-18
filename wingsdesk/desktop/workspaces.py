@@ -84,7 +84,9 @@ def position_workspace(window):
     """Leave part of the main window visible even on a small screen."""
     if not os.environ.get("AGENTCHATTR_WORKSPACE") or window.isMaximized() or window.isFullScreen():
         return
-    area = window.screen().availableGeometry()
+    from qtpy import QtWidgets
+    # pywebview's window keeps a size in an attribute called "screen", which hides the method.
+    area = QtWidgets.QWidget.screen(window).availableGeometry()
     width = min(window.width(), max(window.minimumWidth(), area.width() - 112))
     height = min(window.height(), max(window.minimumHeight(), area.height() - 112))
     window.resize(width, height)

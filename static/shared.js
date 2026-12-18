@@ -759,7 +759,8 @@
         const copy = button('', () => during(copy, async () => {
             if (me && username.toLowerCase() === 'user') {
                 const mine = me.value.trim();
-                if (!USERNAME.test(mine) || mine.toLowerCase() === 'user') { me.focus(); throw new Error('Choose a username first. ' + USERNAME_RULE); }
+                if (mine.toLowerCase() === 'user') { me.focus(); throw new Error('“user” is the default name everyone starts with. Choose your own, for example your first name.'); }
+                if (!USERNAME.test(mine)) { me.focus(); throw new Error(mine ? USERNAME_RULE : 'Choose a username first.'); }
                 ws.send(JSON.stringify({ type: 'update_settings', data: { username: mine } }));
                 await until(() => username === mine, 'Your username could not be saved. Try again.');
             }

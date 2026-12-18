@@ -1,5 +1,6 @@
 """Workspace startup contract, with no launched processes or listening ports."""
 import os
+import sys
 from pathlib import Path
 from types import SimpleNamespace
 import tempfile
@@ -34,9 +35,14 @@ class WorkspaceTests(unittest.TestCase):
         window.minimumWidth.return_value, window.minimumHeight.return_value = 720, 520
         with patch.dict(os.environ, AGENTCHATTR_WORKSPACE=str(self.project)):
             self.assertEqual(window_title(Snapshot()), self.project.name + " – WingsDesk")
-            ws.position_workspace(window)
-            window.resize.assert_called_once_with(1488, 788)
-            window.move.assert_called_once_with(-1504, 124)
+            # Like pywebview's real window: "screen" is a size here, not the Qt method.
+            screen, window.screen = window.screen(), object()
+            qt = Mock()
+            qt.QtWidgets.QWidget.screen.return_value = screen
+            with patch.dict(sys.modules, qtpy=qt):
+                ws.position_workspace(window)
+                window.resize.assert_called_once_with(1488, 788)
+                window.move.assert_called_once_with(-1504, 124)
         with patch.dict(os.environ, AGENTCHATTR_WORKSPACE=""):
             ws.position_workspace(window)
             self.assertEqual(window.move.call_count, 1)
