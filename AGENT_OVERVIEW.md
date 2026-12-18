@@ -8,6 +8,18 @@ Open the AgentChattr desktop app. The default local room on port 8300 starts the
 
 Open **Agents** to select a model or permissions for the next launch. Review the proposed change in **Approvals**. Saving a preset does not approve commands. The current agent keeps its settings until relaunched.
 
+## Codex workspace edits
+
+Choose **Workspace edits · ask to escalate** and review the change in **Approvals**. This persists across Codex launches for this installation. Start a fresh Codex session. Use **Add project folder** in the native launch dialog to include a trusted project outside the room for that launch. Use **Additional folders…** for separate directories. Each starts with existing read access. Check **Allow edits** to include a writable directory for this launch only. Check the paths before selecting **Start agent**.
+
+Codex can run commands and edit or delete files in writable folders without a prompt. It routes requests for additional access to you. AgentChattr instructs Codex to ask in chat before critical actions such as deleting existing work or deploying. That instruction relies on the agent following it. A chat reply cannot authorize a CLI permission prompt. Keep **Read only** for enforced write restrictions.
+
+### Automatic review
+
+For less interruption, select **Automatic review** in **Agents → Permissions**. Save through **Approvals**, then start a new Codex session. This uses the Codex CLI's --approve-for-me option. It keeps workspace restrictions and lets Codex approve or deny requests automatically during the initial conversation. An older CLI may reject the flag. Choose **Workspace edits** to review escalations yourself.
+
+For decisions, Codex can post numbered chat choices and accept a typed reply. The agent is instructed to wait for your decision on critical actions unless already authorized. Automatic review does not guarantee a human prompt. Use **Read only** when you need a technical restriction on writes.
+
 ## Approval routing
 
 Review the complete request before granting permission. **Run once** or **Allow once** applies to the displayed request. **Deny** can include feedback. **Use terminal** sends the decision to the CLI. Use **Review privately** for masked requests. See [desktop recovery](DESKTOP.md) if you closed a window during review. The original five-minute deadline still applies.

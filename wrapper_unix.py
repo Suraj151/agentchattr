@@ -13,8 +13,10 @@ How it works:
 """
 
 import os
+from pathlib import Path
 import re
 import shlex
+import stat
 import shutil
 import subprocess
 import sys
@@ -211,6 +213,67 @@ def get_activity_checker(session_name, trigger_flag=None, *, provider=""):
     return check
 
 
+class _TerminalOutput:
+    """stdout/stderr that survive the terminal window closing.
+
+    The window can close while the agent keeps running in tmux (detach, then close). Writes to the
+    gone terminal fail with EIO; from then on, output goes to a private log in the room's data folder."""
+
+    def __init__(self, stream, log_path):
+        self._stream, self._log_path, self._log = stream, log_path, None
+
+    def _fallback(self):
+        if self._log is None:
+            flags = os.O_WRONLY | os.O_CREAT | os.O_APPEND | os.O_NONBLOCK | getattr(os, "O_NOFOLLOW", 0)
+            fd = os.open(self._log_path, flags, 0o600)
+            try:
+                info = os.fstat(fd)
+                if (not stat.S_ISREG(info.st_mode) or info.st_uid != os.geteuid()
+                        or info.st_nlink != 1 or info.st_mode & 0o077):
+                    raise PermissionError("Unsafe wrapper log")
+                self._log = os.fdopen(fd, "a", buffering=1)
+            except BaseException:
+                os.close(fd)
+                raise
+        return self._log
+
+    def write(self, text):
+        if self._log is None:
+            try:
+                return self._stream.write(text)
+            except (OSError, ValueError):
+                pass
+        try:
+            return self._fallback().write(text)
+        except OSError:
+            return len(text)
+
+    def flush(self):
+        try:
+            (self._log or self._stream).flush()
+        except (OSError, ValueError):
+            # A missing or unwritable log must never stop the heartbeat.
+            pass
+
+    def __getattr__(self, name):
+        return getattr(self._stream, name)
+
+
+def _survive_terminal_close(queue_file, agent):
+    """Keep the wrapper (heartbeat, queue watcher) alive when its terminal window closes.
+
+    Closing the window sends SIGHUP; the agent itself runs in tmux and is unaffected, so the wrapper
+    must not exit either, or the agent drops offline from the chat while still running."""
+    import signal
+    if not queue_file or not sys.stdout.isatty():
+        return  # not started in a terminal window (tests, services): nothing to survive
+    if hasattr(signal, "SIGHUP"):
+        signal.signal(signal.SIGHUP, signal.SIG_IGN)
+    log = Path(queue_file).resolve().with_name(f"{agent}-wrapper.log")
+    sys.stdout = _TerminalOutput(sys.stdout, log)
+    sys.stderr = _TerminalOutput(sys.stderr, log)
+
+
 def run_agent(
     command,
     extra_args,
@@ -225,9 +288,11 @@ def run_agent(
     session_name=None,
     inject_env=None,
     inject_delay: float = 0.3,
+    stop_requested=None,
 ):
     """Run agent inside a tmux session, inject via tmux send-keys."""
     _check_tmux()
+    _survive_terminal_close(queue_file, agent)
 
     session_name = session_name or f"agentchattr-{agent}"
     agent_cmd = " ".join(
@@ -283,23 +348,41 @@ def run_agent(
                 if not watching:
                     start_watcher(deliver)
                     watching = True
-                subprocess.run(["tmux", "attach-session", "-t", identity.split()[1].decode("ascii")])
+                attach = ["tmux", "attach-session", "-t", identity.split()[1].decode("ascii")]
+                if not stop_requested:
+                    subprocess.run(attach)
+                else:
+                    with subprocess.Popen(attach) as attached:
+                        while attached.poll() is None:
+                            if stop_requested():
+                                attached.terminate()
+                                raise KeyboardInterrupt
+                            try:
+                                attached.wait(timeout=.5)
+                            except subprocess.TimeoutExpired:
+                                pass
             else:
                 print("  No verified agent pane. Automatic input is disabled.")
             if _session_exists(session_name) and (not identity or _owned_pane(identity)):
-                print(f"\n  Detached. {agent.capitalize()} still running in tmux.")
+                print(f"\n  Detached. {agent.capitalize()} still running in tmux and online in the chat.")
+                print("  You can close this window.")
                 print(f"  Reattach: tmux attach -t {session_name}")
                 while _session_exists(session_name) and (not identity or _owned_pane(identity)):
+                    if stop_requested and stop_requested():
+                        raise KeyboardInterrupt
                     time.sleep(1)
                 break
 
             identity = b""
-            if no_restart:
+            if no_restart or (stop_requested and stop_requested()):
                 break
 
             print(f"\n  {agent.capitalize()} exited.")
             print("  Restarting in 3s... (Ctrl+C to quit)")
-            time.sleep(3)
+            for _ in range(6):
+                time.sleep(.5)
+                if stop_requested and stop_requested():
+                    return
         except KeyboardInterrupt:
             # Only stop our own pane, preserving any panes the user added.
             pane = _owned_pane(identity)

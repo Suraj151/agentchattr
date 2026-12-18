@@ -103,11 +103,49 @@ def enable(chat_access=False):
     try:
         created = install_action()
         with MARKER.open("x") as stream:
-            json.dump(dict(hooks=hooks, created_policy=created, chat_access=bool(chat_access)), stream)
+            json.dump(dict(hooks=hooks, created_policy=created, chat_access=bool(chat_access),
+                           chat_access_asked=True), stream)
     except BaseException:
         restore(ROOM, hooks)
         raise
     return True
+
+
+def set_chat_access(allowed):
+    """Turn the six AgentChattr chat tools' prompt-free access on or off for an existing setup.
+
+    Only the owner runs this (terminal or the setup window). It changes nothing else in the marker;
+    agents pick it up when they next start. Returns False when desktop approvals are not set up."""
+    if MARKER.is_symlink() or MARKER.parent.is_symlink():
+        raise ValueError("Refusing linked setup metadata")
+    if not MARKER.is_file():
+        return False
+    state = json.loads(MARKER.read_text())
+    state["chat_access"] = bool(allowed)
+    state["chat_access_asked"] = True
+    tmp = MARKER.with_name(f".{MARKER.name}.{os.getpid()}.tmp")
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0), 0o600)
+    try:
+        with os.fdopen(fd, "w") as stream:
+            json.dump(state, stream)
+        os.replace(tmp, MARKER)
+    except BaseException:
+        tmp.unlink(missing_ok=True)
+        raise
+    return True
+
+
+def chat_access_unasked():
+    """Approvals set up by an older version that never asked about chat access (asked once, then never)."""
+    if MARKER.is_symlink() or MARKER.parent.is_symlink() or not MARKER.is_file():
+        return False
+    try:
+        state = json.loads(MARKER.read_text())
+    except (OSError, ValueError):
+        return False
+    # A preserved room keeps its own folder, where the chat-tool flags never apply (launch_settings).
+    return (state.get("chat_access") is not True and not state.get("chat_access_asked")
+            and not state.get("preserve_room"))
 
 
 async def start_panel(root):
@@ -144,6 +182,8 @@ def main():
     group = parser.add_mutually_exclusive_group()
     group.add_argument("--check", action="store_true")
     group.add_argument("--uninstall", action="store_true")
+    group.add_argument("--chat-access", choices=("on", "off"),
+                       help="let agents use the six AgentChattr chat tools without a prompt")
     args = parser.parse_args()
     os.umask(0o077)
     if args.check:
@@ -159,6 +199,11 @@ def main():
         sys.exit("Desktop setup requires an interactive terminal.")
     if MARKER.is_symlink() or MARKER.parent.is_symlink():
         sys.exit("Refusing linked setup metadata")
+    if args.chat_access:
+        if not set_chat_access(args.chat_access == "on"):
+            sys.exit("Desktop approvals are not set up. Run this setup first.")
+        print(f"Chat access {args.chat_access}. Restart Claude and Codex from the Agents menu to apply it.")
+        return
     if args.uninstall:
         if MARKER.exists():
             state = json.loads(MARKER.read_text())

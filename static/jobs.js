@@ -910,7 +910,9 @@ async function openJobConversation(jobId) {
     }
 
     // Load messages before showing the view
-    const messages = await loadJobMessages(jobId);
+    const done = window.beginActivity('Loading job messages…');
+    const messages = await loadJobMessages(jobId).finally(done);
+    if (activeJobId !== jobId) return;
     const target = resolveJobDefaultRecipient(job, messages);
     if (target) jobReplyTargets[jobId] = target;
     updateJobReplyTargetUI();
@@ -953,8 +955,9 @@ async function loadJobMessages(jobId) {
         const resp = await fetch(`/api/jobs/${jobId}/messages`, {
             headers: { 'X-Session-Token': window.SESSION_TOKEN }
         });
-        if (!resp.ok) return [];
+        if (!resp.ok) throw new Error('Job messages unavailable');
         const msgs = await resp.json();
+        if (activeJobId !== jobId) return [];
         const visibleMsgs = msgs.filter(msg => !msg?.deleted);
 
         if (visibleMsgs.length === 0) {
@@ -975,7 +978,7 @@ async function loadJobMessages(jobId) {
         container.scrollTop = container.scrollHeight;
         return msgs;
     } catch (e) {
-        container.innerHTML = '<div class="jobs-empty">Failed to load messages.</div>';
+        if (activeJobId === jobId) container.innerHTML = '<div class="jobs-empty">Failed to load messages.</div>';
         return [];
     }
 }

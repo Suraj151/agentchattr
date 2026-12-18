@@ -52,6 +52,9 @@ function createAttachmentPreview(att, onRemove) {
 
 async function downloadAttachment(event, link) {
     event.preventDefault();
+    if (link.getAttribute('aria-busy') === 'true') return;
+    link.setAttribute('aria-busy', 'true');
+    const done = window.beginActivity('Downloading attachment…');
     try {
         const response = await fetch(link.getAttribute('href'), {
             headers: { 'X-Session-Token': window.SESSION_TOKEN },
@@ -65,6 +68,9 @@ async function downloadAttachment(event, link) {
         setTimeout(() => URL.revokeObjectURL(url), 60000);
     } catch (error) {
         alert(error.message);
+    } finally {
+        done();
+        link.removeAttribute('aria-busy');
     }
 }
 

@@ -109,3 +109,12 @@
     else build();
     window.AgentchattrAppearance = { get: function () { return Object.assign({}, prefs); }, options: OPTIONS };
 })();
+
+// Memory: the desktop app's web engine never collected discarded chat DOM on its
+// own (measured ~1 MB kept per chat update, 1.1 GB -> 0.2 GB after one collection).
+// desktop.py exposes window.gc() to this page only; collect once a minute while idle.
+(function () {
+    if (typeof window.gc !== 'function') return;
+    var idle = window.requestIdleCallback || function (fn) { return setTimeout(fn, 0); };
+    setInterval(function () { idle(function () { window.gc(); }, { timeout: 10000 }); }, 60000);
+})();

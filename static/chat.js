@@ -10,6 +10,7 @@ let channelUploads = 0;
 let autoScroll = true;
 let reconnectTimer = null;
 let username = 'user';
+let workspaceProviders = {};  // Settings only. Never add these to pills or mentions.
 let agentConfig = {};  // { name: { color, label } } — registered instances (used for pills)
 let baseColors = {};   // { name: { color, label } } — base agent colors (for message coloring)
 let todos = {};  // { msg_id: "todo" | "done" }
@@ -112,7 +113,7 @@ function buildSoundSettings() {
     container.innerHTML = '';
 
     // Default sound + cross-channel sound + per-agent rows
-    const agents = ['default', 'cross-channel', ...Object.keys(agentConfig)];
+    const agents = ['default', 'cross-channel', ...Object.keys({...agentConfig, ...workspaceProviders})];
     for (const name of agents) {
         const row = document.createElement('div');
         row.className = 'sound-row';
@@ -120,7 +121,9 @@ function buildSoundSettings() {
         label.className = 'sound-label';
         label.textContent = name === 'default' ? 'Default sound'
             : name === 'cross-channel' ? 'Background alerts'
-            : (agentConfig[name]?.label || name);
+            : (agentConfig[name]?.label || workspaceProviders[name]?.label || name);
+        if (workspaceProviders[name]?.installed === false)
+            label.textContent += ' (not installed)';
         const select = document.createElement('select');
         select.className = 'sound-select';
         select.dataset.agent = name;
@@ -370,6 +373,7 @@ function addCodeCopyButtons(container) {
 
 // Render saved history in small batches, without per-message layout reads.
 let historyLoading = true;
+let firstHistory = true;
 let historyReceived = false;
 let pendingHistory = [];
 let pendingLiveEvents = [];
@@ -457,13 +461,23 @@ function renderHistoryBatch() {
     }
     const breadcrumbs = [...fragment.querySelectorAll('.job-breadcrumb')];
     const container = document.getElementById('messages');
+    // Keep the loader and any live arrivals visible while older batches are built.
+    // Rows stay in the DOM so duplicate detection and message updates still work.
+    if (firstHistory) {
+        container.classList.add('loading-history');
+        for (const row of fragment.children) row.classList.add('history-row');
+    }
     if (liveAnchor && liveAnchor.isConnected) container.insertBefore(fragment, liveAnchor);
     else container.appendChild(fragment);
     for (const el of breadcrumbs) window._collapseJobBreadcrumbs?.(container, el);
-    if (autoScroll) scrollToBottom(true);
+    if (!firstHistory && autoScroll) scrollToBottom(true);
     if (pendingHistory.length) {
         scheduleHistoryRender();
     } else if (historyReceived) {
+        if (firstHistory) {
+            firstHistory = false;
+            container.classList.remove('loading-history');
+        }
         historyLoading = false;
         finishLiveDuringHistory();
         soundEnabled = true;
@@ -584,6 +598,8 @@ function handleServerEvent(event) {
             }
         });
     } else if (event.type === 'agents') {
+        // Registration updates omit the launch catalog sent on connection.
+        if (event.providers) workspaceProviders = event.providers;
         applyAgentConfig(event.data);
     } else if (event.type === 'base_colors') {
         baseColors = event.data || {};
@@ -1063,7 +1079,7 @@ function appendMessage(msg, options = {}) {
         window._collapseJobBreadcrumbs(container, el);
     }
 
-    if (options.history || msgChannel !== activeChannel) return;  // history scrolls once per batch
+    if (options.history || msgChannel !== activeChannel) return;
 
     if (autoScroll) {
         scrollToBottom();
@@ -1131,13 +1147,14 @@ function scrollToBottom(instant = false) {
     const timeline = document.getElementById('timeline');
     // Long jumps go straight to the bottom; smooth-scrolling thousands of pixels is slow.
     const far = timeline.scrollHeight - timeline.scrollTop - timeline.clientHeight > 3 * timeline.clientHeight;
-    const behavior = instant || far ? 'instant' : 'auto';
+    const behavior = instant || historyLoading || far ? 'instant' : 'auto';
     timeline.scrollTo({ top: timeline.scrollHeight, behavior });
     if (behavior === 'instant') {
         // Off-screen messages use an estimated height (content-visibility in desktop.css) until
         // they are first shown, so the bottom can move as they render. Settle within a few frames.
         let frames = 0;
         const settle = () => {
+            if (!autoScroll) return;
             const gap = timeline.scrollHeight - timeline.scrollTop - timeline.clientHeight;
             if (gap > 2 && frames++ < 20) {
                 timeline.scrollTo({ top: timeline.scrollHeight, behavior: 'instant' });
@@ -1612,6 +1629,21 @@ function showPillPopover(pillEl, opts) {
         }
     };
 
+    if (pillEl && opts.mode !== 'pending' && window.pywebview?.api?.request_stop) {
+        const stop = document.createElement('button');
+        stop.className = 'pill-popover-confirm pill-stop-agent';
+        stop.textContent = 'Stop agent…';
+        stop.style.cssText = 'width:100%;margin-top:10px;background:var(--bg-secondary);color:var(--danger,#ef6464);border:1px solid currentColor';
+        stop.addEventListener('click', async () => {
+            closePopover();
+            try {
+                if (await window.pywebview.api.request_stop(opts.name)) return;
+            } catch (_) {}
+            showToast('Session unavailable. Check Workspace → Stop agent.', 'error');
+        });
+        popover.appendChild(stop);
+    }
+
     confirmBtn.addEventListener('click', () => {
         const label = inputEl.value.trim();
         if (!label) return;
@@ -1860,8 +1892,8 @@ function _syncBubbleRolePills(agentName) {
         const senderEl = msg.querySelector('.msg-sender');
         const btn = msg.querySelector('.bubble-role');
         if (!btn || !senderEl || senderEl.textContent !== agentName) return;
-        btn.textContent = pillText;
-        btn.title = role || 'Set role';
+        if (btn.textContent !== pillText) btn.textContent = pillText;
+        if (btn.title !== (role || 'Set role')) btn.title = role || 'Set role';
         btn.classList.toggle('has-role', !!role);
     });
 }
@@ -1913,8 +1945,9 @@ const _agentRoles = {};  // name → role string
 
 function fetchRoles() {
     fetch('/api/roles').then(r => r.json()).then(roles => {
-        Object.assign(_agentRoles, roles);
-        for (const name of Object.keys(roles || {})) {
+        for (const [name, role] of Object.entries(roles || {})) {
+            if (_agentRoles[name] === role) continue;
+            _agentRoles[name] = role;
             _syncBubbleRolePills(name);
         }
     }).catch(() => {});
@@ -1948,10 +1981,12 @@ function updateStatus(data) {
         renderStatusPill(pill);
 
         // Keep agent color in sync
-        if (info.color) pill.style.setProperty('--agent-color', info.color);
+        if (info.color && pill.style.getPropertyValue('--agent-color') !== info.color) {
+            pill.style.setProperty('--agent-color', info.color);
+        }
 
         // Track role (displayed on bubbles, not on pill)
-        if (info.role !== undefined) {
+        if (info.role !== undefined && _agentRoles[name] !== info.role) {
             _agentRoles[name] = info.role;
             _syncBubbleRolePills(name);
         }
@@ -2031,6 +2066,8 @@ function applySettings(data) {
 }
 
 function toggleSettings() {
+    // Settings live in a dialog (settings-dialog.js); the strip below is only a fallback.
+    if (window.SettingsDialog) return window.SettingsDialog.toggle();
     const bar = document.getElementById('settings-bar');
     bar.classList.toggle('hidden');
     document.getElementById('settings-toggle').classList.toggle('active', !bar.classList.contains('hidden'));
@@ -2183,6 +2220,7 @@ function showToast(message, type = 'info') {
 // --- Export / Import ---
 
 async function exportHistory() {
+    const done = window.beginActivity('Preparing history export…');
     try {
         const resp = await fetch('/api/export', {
             headers: { 'X-Session-Token': SESSION_TOKEN },
@@ -2206,7 +2244,7 @@ async function exportHistory() {
         showToast('History exported', 'success');
     } catch (e) {
         showToast('Export failed: ' + e.message, 'error');
-    }
+    } finally { done(); }
 }
 
 async function importHistory(input) {
@@ -2544,6 +2582,8 @@ function setupInput() {
     // Fallback poll for speech-to-text that bypasses all events
     let _lastInputVal = '';
     setInterval(() => {
+        // Dictation only types into the focused composer; skip the check otherwise.
+        if (document.hidden || document.activeElement !== input) return;
         if (input.value !== _lastInputVal) {
             _lastInputVal = input.value;
             updateSendButton();
@@ -2753,7 +2793,7 @@ function setupScroll() {
     // Keep pinned to bottom when content changes (e.g. images load)
     const resizeObserver = new ResizeObserver(() => {
         if (autoScroll && !historyLoading) {
-            scrollToBottom();
+            scrollToBottom(true);
         }
     });
     resizeObserver.observe(messages);

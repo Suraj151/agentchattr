@@ -739,9 +739,8 @@ def main():
 
     project_dir = (ROOT / cwd).resolve()
 
-    # Gemini: ensure the project directory is trusted so MCPs are allowed.
-    # Gemini blocks ALL MCPs for untrusted folders — even system-settings ones.
-    if agent == "gemini" or inject_cfg.get("mcp_inject") == "env":
+    # Gemini must obtain folder trust from the user in its own terminal.
+    if _provider_from_command(agent_cfg.get("command", agent)) != "gemini" and inject_cfg.get("mcp_inject") == "env":
         _ensure_gemini_folder_trusted(project_dir)
 
     launch_args, env, inject_env, mcp_settings_path = _build_provider_launch(
@@ -902,7 +901,10 @@ def main():
             provider=_provider_from_command(command),
         ))
 
+    from desktop_agents import StopControl
+    control = StopControl(data_dir, get_token)
     run_kwargs = dict(
+        stop_requested=control.requested,
         command=command,
         extra_args=launch_args,
         cwd=str(project_dir),
@@ -925,6 +927,7 @@ def main():
     try:
         run_agent(**run_kwargs)
     finally:
+        control.close()
         _watcher_stop.set()
         try:
             current_name, _ = get_identity()

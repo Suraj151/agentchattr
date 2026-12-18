@@ -1,7 +1,9 @@
 """Native-only agent launch commands. Never exposed through the webview JS API."""
 from __future__ import annotations
 
+import json
 import os
+import re
 from pathlib import Path
 import shlex
 import shutil
@@ -12,7 +14,20 @@ from urllib.parse import urlsplit
 from config_loader import load_config, desktop_tools
 
 ROOT = Path(__file__).resolve().parent
-PROVIDERS = ("codex", "claude")
+PROVIDERS = ("codex", "claude", "gemini")
+
+
+def provider_settings(config):
+    """Public metadata only. A CLI on PATH does not imply a signed-in session."""
+    tools = desktop_tools()
+    result = {}
+    for name in PROVIDERS:
+        cfg = config.get("agents", {}).get(name, {})
+        command = cfg.get("command") or name
+        result[name] = dict(label=cfg.get("label") or name.capitalize(),
+                            color=cfg.get("color") or ("#4285f4" if name == "gemini" else "#888"),
+                            installed=bool(tools.get(command) or shutil.which(command)))
+    return result
 
 
 def plan(provider, data_dir, server_url):
@@ -20,6 +35,9 @@ def plan(provider, data_dir, server_url):
         raise ValueError("Unknown agent")
     config = load_config(ROOT)
     cfg = config.get("agents", {}).get(provider)
+    if provider == "gemini" and not cfg:
+        raise ValueError("Gemini CLI is optional. Install it, sign in and restart with gemini on PATH. "
+                         "Use [agents.gemini] in config.local.toml for a custom folder.")
     if not cfg or Path(cfg.get("command", "")).stem.lower() != provider:
         raise ValueError(f"Check the {provider} entry in config.toml.")
     server = config.get("server", {})
@@ -37,13 +55,124 @@ def plan(provider, data_dir, server_url):
     return folder, preset["preset"], preset["nextModel"]
 
 
-def terminal(provider):
+def checked_folder(path):
+    if not path.is_absolute() or not path.is_dir():
+        raise ValueError("Choose an existing absolute folder.")
+    resolved = path.resolve()
+    if resolved in (Path.home().resolve(), Path(resolved.anchor)):
+        raise ValueError("Choose a specific folder instead of the home or root folder.")
+    if resolved != path or any(ord(c) < 32 for c in str(path)):
+        raise ValueError("Folder changed or has an unsafe name. Select it again.")
+    return resolved
+
+
+def folder_args(project, additional):
+    """Only explicitly approved writes become extra Codex writable roots."""
+    writes = [checked_folder(project)] if project is not None else []
+    reads = []
+    for path, writable in additional:
+        path = checked_folder(path)
+        if type(writable) is not bool:
+            raise ValueError("Invalid folder access.")
+        target = writes if writable else reads
+        if path not in target:
+            target.append(path)
+    if any(path == root or root in path.parents for path in reads for root in writes):
+        raise ValueError("A read folder is already covered by a writable folder. Review your selections.")
+    args = [arg for path in writes for arg in ("--add-dir", str(path))]
+    if reads:
+        # Provide reference paths to shell tools without expanding the sandbox.
+        value = json.dumps([str(path) for path in reads], ensure_ascii=False)
+        args.extend(["-c", "shell_environment_policy.set.AGENTCHATTR_READ_FOLDERS="
+                     + json.dumps(value, ensure_ascii=False)])
+    return args
+
+
+def edit_folders(parent, current, project, room):
+    from qtpy import QtCore, QtWidgets
+
+    dialog = QtWidgets.QDialog(parent)
+    dialog.setWindowTitle("Additional folders for Codex")
+    dialog.resize(610, 360)
+    layout = QtWidgets.QVBoxLayout(dialog)
+    help_text = QtWidgets.QLabel(
+        "For this launch only. Unchecked folders use existing read access. "
+        "Checking Allow edits grants write and delete access, including subfolders. "
+        "This list cannot restrict access Codex already has.")
+    help_text.setWordWrap(True)
+    layout.addWidget(help_text)
+    table = QtWidgets.QTableWidget(0, 2)
+    table.setHorizontalHeaderLabels(["Folder", "Allow edits"])
+    table.horizontalHeader().setSectionResizeMode(0, QtWidgets.QHeaderView.ResizeMode.Stretch)
+    table.setSelectionBehavior(QtWidgets.QAbstractItemView.SelectionBehavior.SelectRows)
+    table.setSelectionMode(QtWidgets.QAbstractItemView.SelectionMode.SingleSelection)
+    table.setEditTriggers(QtWidgets.QAbstractItemView.EditTrigger.NoEditTriggers)
+    layout.addWidget(table)
+    checked = QtCore.Qt.CheckState.Checked
+
+    def append(path, writable=False):
+        for i in range(table.rowCount()):
+            if table.item(i, 0).text() == str(path):
+                table.selectRow(i)
+                return
+        row = table.rowCount()
+        table.insertRow(row)
+        item = QtWidgets.QTableWidgetItem(str(path))
+        item.setToolTip(str(path))
+        table.setItem(row, 0, item)
+        access = QtWidgets.QTableWidgetItem()
+        access.setCheckState(checked if writable else QtCore.Qt.CheckState.Unchecked)
+        table.setItem(row, 1, access)
+        table.selectRow(row)
+
+    for path, writable in current:
+        append(path, writable)
+
+    def add():
+        selected = QtWidgets.QFileDialog.getExistingDirectory(dialog, "Choose an additional folder")
+        if selected:
+            try:
+                path = checked_folder(Path(selected).resolve())
+                if path == room or room in path.parents or path == project:
+                    raise ValueError("This folder is already writable.")
+                append(path)
+            except (OSError, ValueError) as exc:
+                QtWidgets.QMessageBox.warning(dialog, "Folder unavailable", str(exc))
+
+    def selection():
+        return [(Path(table.item(i, 0).text()), table.item(i, 1).checkState() == checked)
+                for i in range(table.rowCount())]
+
+    def accept():
+        try:
+            folder_args(project, selection())
+        except (OSError, ValueError) as exc:
+            QtWidgets.QMessageBox.warning(dialog, "Review folders", str(exc))
+            return
+        dialog.accept()
+
+    buttons = QtWidgets.QDialogButtonBox()
+    role = buttons.ButtonRole.ActionRole
+    buttons.addButton("Add folder…", role).clicked.connect(add)
+    buttons.addButton("Remove", role).clicked.connect(
+        lambda: table.removeRow(table.currentRow()) if table.currentRow() >= 0 else None)
+    buttons.addButton("Done", buttons.ButtonRole.AcceptRole).clicked.connect(accept)
+    buttons.addButton(buttons.StandardButton.Cancel).clicked.connect(dialog.reject)
+    layout.addWidget(buttons)
+    return selection() if dialog.exec() else current
+
+
+def terminal(provider, project=None, additional=()):
     if provider not in PROVIDERS:
         raise ValueError("Unknown agent")
     python = Path(sys.executable)
     if os.name == "nt":
         python = python.with_name("python.exe")
     cmd = [str(python), str(ROOT / "wrapper.py"), provider]
+    if project is not None or additional:
+        if provider != "codex":
+            raise ValueError("Folder selection is available only for Codex.")
+        cmd.extend(folder_args(project, additional))
     if os.name == "nt":
         return cmd, subprocess.CREATE_NEW_CONSOLE
     if not (desktop_tools().get("tmux") or shutil.which("tmux")):
@@ -68,34 +197,194 @@ def terminal(provider):
     raise ValueError(f"Open a terminal and run {shlex.join(cmd)}")
 
 
+def live_instances(data_dir):
+    """Local registry only. Never send tokens or control paths to the webview."""
+    try:
+        rows = json.loads((Path(data_dir) / "registry.json").read_text("utf-8"))["instances"]
+        return {n: r for n, r in rows.items() if isinstance(r, dict) and r.get("name") == n
+                and re.fullmatch(r"[A-Za-z0-9_.-]{1,64}", n)
+                and re.fullmatch(r"[0-9a-f]{32}", str(r.get("token", "")))}
+    except (OSError, ValueError, KeyError, AttributeError, TypeError):
+        return {}
+
+
+def control_path(directory, token):
+    import hashlib
+    key = hashlib.sha256(("desktop-stop:" + token).encode()).hexdigest()
+    return Path(directory) / (".agent-" + key + ".ready")
+
+
+class StopControl:
+    """One local stop request per wrapper registration. Never take a PID from the UI."""
+    def __init__(self, directory, get_token):
+        self.directory, self.get_token = directory, get_token
+        self.path = None
+
+    def requested(self):
+        path = control_path(self.directory, self.get_token())
+        if path != self.path:
+            self.close()
+            try:
+                path.touch(mode=0o600, exist_ok=False)
+                self.path = path
+            except OSError:
+                return False
+        return path.with_suffix(".stop").is_file()
+
+    def close(self):
+        if self.path:
+            for p in (self.path, self.path.with_suffix(".stop")):
+                try:
+                    p.unlink(missing_ok=True)
+                except OSError:
+                    pass
+            self.path = None
+
+
+def request_stop(directory, name, expected, confirm):
+    row = live_instances(directory).get(name)
+    if not row or row["token"] != expected:
+        return "This session changed. Reopen the agent menu."
+    ready = control_path(directory, expected)
+    if not ready.is_file() or ready.is_symlink():
+        return "Stop is unavailable. For an older session, exit in its terminal and cancel any restart countdown."
+    if not confirm():
+        return ""
+    if live_instances(directory).get(name, {}).get("token") != expected:
+        return "The session changed during confirmation. No stop was sent."
+    try:
+        ready.rename(ready.with_suffix(".stop"))
+    except OSError:
+        return "Unable to request a stop. Check the agent terminal."
+    return ""
+
+
+def add_stop_menu(menu, ui):
+    from qtpy import QtCore, QtWidgets
+
+    class StopBridge(QtCore.QObject):
+        requested = QtCore.Signal(str, str)
+
+        @QtCore.Slot(str, str)
+        def review(self, name, expected):
+            if getattr(self, "busy", False):
+                return
+            self.busy = True
+            try:
+                def confirm():
+                    box = QtWidgets.QMessageBox(ui.window.native)
+                    box.setWindowTitle("Stop agent")
+                    box.setTextFormat(QtCore.Qt.TextFormat.PlainText)
+                    box.setText(f"Stop @{name}?")
+                    box.setInformativeText("This ends the selected session without restarting it. "
+                                           "Work in progress may be lost. Chat history is kept.")
+                    stop = box.addButton("Stop agent", box.ButtonRole.DestructiveRole)
+                    cancel = box.addButton(box.StandardButton.Cancel)
+                    box.setDefaultButton(cancel)
+                    box.setEscapeButton(cancel)
+                    box.exec()
+                    return box.clickedButton() is stop
+                error = request_stop(ui.data_dir, name, expected, confirm)
+                if error:
+                    QtWidgets.QMessageBox.information(ui.window.native, "Stop agent", error)
+            finally:
+                self.busy = False
+
+    bridge = StopBridge(menu)
+    bridge.requested.connect(bridge.review)
+    ui.stop_bridge = bridge
+    submenu = menu.addMenu("Stop agent")
+    def refresh():
+        submenu.clear()
+        for name, row in sorted(live_instances(ui.data_dir).items()):
+            label = str(row.get("label") or name).replace("&", "&&")
+            action = submenu.addAction(f"{label} (@{name})…")
+            action.triggered.connect(lambda checked=False, n=name, t=row["token"]: bridge.review(n, t))
+        if not submenu.actions():
+            submenu.addAction("No connected agents").setEnabled(False)
+    submenu.aboutToShow.connect(refresh)
+
+
 def add_agents(menu, ui):
     from qtpy import QtCore, QtWidgets
+
+    def ask_chat_access(parent):
+        """Once, for approvals set up before the setup window asked: may agents use the chat without a prompt?"""
+        import desktop_setup
+        if Path(ui.data_dir).resolve() != desktop_setup.MARKER.parent.resolve() or not desktop_setup.chat_access_unasked():
+            return
+        box = QtWidgets.QMessageBox(parent)
+        box.setTextFormat(QtCore.Qt.TextFormat.PlainText)
+        box.setWindowTitle("Chat access")
+        box.setText("Let agents read and post in this chat without asking each time?")
+        box.setInformativeText(
+            "Without this, every chat reply from an agent is an approval request. It covers only "
+            "AgentChattr's own six chat tools in the dedicated room. Other permissions follow your agent settings. "
+            "Change it later with desktop_setup.py --chat-access on|off.")
+        allow = box.addButton("Allow chat tools", QtWidgets.QMessageBox.ButtonRole.AcceptRole)
+        box.addButton("Keep asking", QtWidgets.QMessageBox.ButtonRole.RejectRole)
+        box.setDefaultButton(allow)
+        box.exec()
+        desktop_setup.set_chat_access(box.clickedButton() is allow)
 
     def launch(provider):
         parent = ui.window.native
         try:
             if not ui.snapshot.ok:
                 raise ValueError("Waiting for the local room. Check the connection and try again.")
+            if provider != "gemini":
+                ask_chat_access(parent)
             folder, preset, model = plan(provider, ui.data_dir, ui.server_url)
-            cmd, flags = terminal(provider)
+            writable = provider == "codex" and preset in ("workspace-write", "auto-review")
+            project = None
+            additional = []
             box = QtWidgets.QMessageBox(parent)
             box.setTextFormat(QtCore.Qt.TextFormat.PlainText)
             box.setWindowTitle("Start an agent")
             box.setText(f"Start {provider.capitalize()} in a new terminal?")
-            duplicate = any(a.name == provider and a.state != "offline" for a in ui.snapshot.agents)
+            duplicate = any(r.get("base") == provider for r in live_instances(ui.data_dir).values()) or any(
+                a.name == provider and a.state != "offline" for a in ui.snapshot.agents)
             details = (f"Folder    {folder}\nModel    {model}\nPermissions    {preset}\n\n"
                        "The CLI opens in a separate terminal. Review its trust and sign-in prompts there.")
+            if provider == "gemini":
+                details += "\n\nReview folder trust, MCP and tool permissions in the Gemini terminal."
+                if preset == "auto_edit":
+                    details += " Gemini can edit files without an individual confirmation."
             if duplicate:
-                details += "\n\nThis agent is already connected. This starts a second instance."
+                details += "\n\nThis agent is already connected. This starts another instance. Existing sessions stay connected."
+            if writable:
+                details += ("\n\nCodex can run commands and change or delete files in writable folders "
+                            "without asking. Select only trusted folders for this launch.")
+                if preset == "auto-review":
+                    details += " Codex may approve or deny requests automatically in the initial conversation."
+                else:
+                    details += " You review requests for additional access."
+                add = box.addButton("Add project folder…", QtWidgets.QMessageBox.ButtonRole.ActionRole)
+                extra = box.addButton("Additional folders…", QtWidgets.QMessageBox.ButtonRole.ActionRole)
             box.setInformativeText(details)
-            start = box.addButton("Start agent", QtWidgets.QMessageBox.ButtonRole.AcceptRole)
+            start = box.addButton("Start another" if duplicate else "Start agent", QtWidgets.QMessageBox.ButtonRole.AcceptRole)
             cancel = box.addButton(QtWidgets.QMessageBox.StandardButton.Cancel)
             box.setDefaultButton(cancel)
             box.exec()
+            while writable and box.clickedButton() in (add, extra):
+                if box.clickedButton() is add:
+                    selected = QtWidgets.QFileDialog.getExistingDirectory(parent, "Choose a writable project folder")
+                    if selected:
+                        project = checked_folder(Path(selected).resolve())
+                        add.setText("Change project folder…")
+                else:
+                    additional = edit_folders(parent, additional, project, folder)
+                summary = [f"Writable project: {project}"] if project else []
+                summary.extend(f"{'Read and write' if write else 'Existing read access'}: {path}"
+                               for path, write in additional)
+                box.setInformativeText(details + ("\n\n" + "\n".join(summary) if summary else ""))
+                box.setDefaultButton(cancel)
+                box.exec()
             if box.clickedButton() is not start:
                 return
             if plan(provider, ui.data_dir, ui.server_url) != (folder, preset, model):
                 raise ValueError("Agent settings changed. Review them before starting again.")
+            cmd, flags = terminal(provider, project, additional) if additional else terminal(provider, project)
             subprocess.Popen(cmd, cwd=ROOT, creationflags=flags)
         except (ValueError, OSError, KeyError) as exc:
             QtWidgets.QMessageBox.warning(parent, "Agent unavailable", str(exc))
@@ -103,3 +392,4 @@ def add_agents(menu, ui):
     for name in PROVIDERS:
         action = menu.addAction(f"Start {name.capitalize()}…")
         action.triggered.connect(lambda checked=False, provider=name: launch(provider))
+    add_stop_menu(menu, ui)

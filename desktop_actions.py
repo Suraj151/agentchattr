@@ -28,7 +28,7 @@ ACTIONS = (
            "Verify the changes on the integration branch. Report the commands, failures, skips and any untested paths. "),
     Action("Draft a handoff", "input",
            "Summarize the goal, changes, test results, remaining blockers and who owns the next step. "),
-    Action("Show or hide settings", "settings-toggle"),
+    Action("Open settings", "settings-toggle"),
     Action("Open help", "help-btn"),
 )
 
@@ -124,6 +124,8 @@ def install(ui):
     from qtpy import QtCore, QtGui, QtWidgets
 
     def setup():
+        from desktop_ui import widen_dialogs
+        widen_dialogs(QtWidgets.QApplication.instance())
         parent = ui.window.native
         page = parent.webview.page()
         ui.native_access = install_access(page, ui.server_url, getattr(ui.room_server, "guest", False))
@@ -205,6 +207,12 @@ def install(ui):
         action.setShortcut(QtGui.QKeySequence("Ctrl+K"))
         action.triggered.connect(open_palette)
         menu.addAction(action)
+        # Same as the gear button; script() refuses while any dialog is open, so this only opens.
+        settings = QtGui.QAction("Settings…", parent)
+        settings.setShortcut(QtGui.QKeySequence("Ctrl+,"))
+        settings.triggered.connect(lambda: parent.webview.page().runJavaScript(
+            script(next(a for a in ACTIONS if a.control == "settings-toggle"), ui.server_url)))
+        menu.addAction(settings)
         menu.addSeparator()
         from desktop_rooms import add_controls
         if not getattr(getattr(ui, "room_server", None), "guest", False):
@@ -233,6 +241,12 @@ def install(ui):
         reset = view.addAction("Actual size")
         reset.setShortcut(QtGui.QKeySequence("Ctrl+0"))
         reset.triggered.connect(lambda: scale(100))
+        view.addSeparator()
+        reload_page = view.addAction("Reload page")
+        # Picks up new chat styles and scripts without restarting the server.
+        reload_page.setShortcuts([QtGui.QKeySequence("Ctrl+R"), QtGui.QKeySequence("F5")])
+        reload_page.triggered.connect(lambda: parent.webview.page().triggerAction(
+            parent.webview.page().WebAction.ReloadAndBypassCache))
         try:
             scale(int(prefs.value("zoom", 100)))
         except (ValueError, TypeError):

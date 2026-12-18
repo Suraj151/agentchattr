@@ -62,6 +62,43 @@ class LaunchTests(unittest.TestCase):
             self.assertEqual(argv, ["--sandbox","read-only","--ask-for-approval",policy])
             self.assertEqual(ls.launch_args(self.folder, "codex", argv), argv)
 
+    def test_workspace_writes_keep_human_review(self):
+        self.request.update(preset="workspace-write", model="default")
+        with patch.object(ls, "ask_panel", return_value={"decision": "deny"}):
+            self.assertEqual(self.submit(), "denied")
+            self.assertEqual(ls.read(self.folder, "codex")["preset"], "default")
+        with patch.object(ls, "ask_panel", return_value={"decision": "allow"}) as panel:
+            self.assertEqual(self.submit(), "saved")
+            self.assertIn("delete files", panel.call_args.args[1])
+            self.assertIn("Current workspace", panel.call_args.args[1])
+        args = ["--add-dir", "/my project"]
+        expected = args + ["--sandbox", "workspace-write", "--ask-for-approval", "on-request",
+                           "-c", 'approvals_reviewer="user"']
+        for original in (args, expected):
+            self.assertEqual(ls.launch_args(self.folder, "codex", original), expected)
+        for conflict in (["-s", "read-only"], ["--sandbox=read-only"], ["-a", "never"],
+                         ["--approve-for-me"], ["--not-so-yolo"], ["--yolo"]):
+            with self.assertRaises(ValueError):
+                ls.launch_args(self.folder, "codex", conflict)
+
+    def test_automatic_review_is_opt_in(self):
+        self.request.update(preset="auto-review")
+        with patch.object(ls, "ask_panel", return_value=None):
+            self.assertEqual(self.submit(), "unpaired")
+            self.assertEqual(ls.launch_args(self.folder, "codex", []), [])
+        with patch.object(ls, "ask_panel", return_value={"decision": "allow"}) as panel:
+            self.assertEqual(self.submit(), "saved")
+            self.assertIn("approve or deny", panel.call_args.args[1])
+        args = ["--add-dir", "/example project"]
+        expected = args + ["--model", "model-one", "--approve-for-me"]
+        self.assertEqual(ls.launch_args(self.folder, "codex", args), expected)
+        self.assertEqual(ls.launch_args(self.folder, "codex", expected), expected)
+        for bad in (["--yolo"], ["--sandbox=read-only"], ["-a", "never"],
+                    ["-c", 'approvals_reviewer="user"']):
+            with self.assertRaises(ValueError):
+                ls.launch_args(self.folder, "codex", bad)
+        self.assertNotIn("auto-review", ls.MODES["claude"])
+
     def test_room_chat_is_explicit_and_scoped(self):
         marker = self.folder / 'desktop-pairing.json'
         room = self.folder / 'desktop-room'

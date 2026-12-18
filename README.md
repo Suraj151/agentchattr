@@ -4,29 +4,83 @@
 
 ### 1. Install once
 
-**Ubuntu quick start**
+#### Choose how to get AgentChattr Desktop
 
-1. **Extract the ZIP.** Copy `AgentChattr-Desktop-v3.zip` to the computer, connect to the internet and extract it into **Documents**. Keep the extracted folder there.
-2. **Run setup.** Open the folder containing this README. Right-click an empty space, choose **Open in Terminal**, paste the command below and press Enter.
+Keep the folder in a permanent location such as **Documents**. The desktop shortcut opens the app from that folder.
+
+- **Clone with Git** for easy updates. With Git installed, open a terminal in Documents and run the commands below. They download the desktop branch (`dev`) and open its folder. You only clone once.
+
+  ```sh
+  git clone --branch dev https://github.com/Suraj151/agentchattr.git
+  cd agentchattr
+  ```
+
+- **Download a ZIP** if you prefer to skip Git. Download the desktop ZIP or select **dev → Code → Download ZIP** on the [repository page](https://github.com/Suraj151/agentchattr/tree/dev). Extract it into Documents. Open the extracted folder containing this README and the `macos-linux` and `windows` folders. You can delete the ZIP after extraction.
+
+#### Run setup from that folder
+
+**Ubuntu**
+
+1. Connect to the internet. If you used the ZIP, right-click an empty space in the extracted folder and choose **Open in Terminal**. If you cloned, keep using the terminal from the previous step.
+2. Run the installer.
 
    ```sh
    sh macos-linux/install_desktop.sh
    ```
 
-3. **Finish setup.** If asked, choose **Install everything**. To review requests in the app, choose **Turn on** and confirm in the Ubuntu password window. Choose **Not now** to review requests in the agent’s terminal instead. The app opens automatically.
+3. **Finish setup.** If asked, choose **Install everything** (only Claude Code, Codex and tmux, installed for your user without sudo). To review agent requests in the app, choose **Turn on** and confirm in the Ubuntu password window. Choose **Not now** to answer them in the agent's terminal instead. The app opens automatically.
 
-Next time, open **AgentChattr Desktop** from Applications. You can delete the ZIP. The shortcut uses the extracted folder.
+Next time, open **AgentChattr Desktop** from Applications.
 
-**On macOS or Windows**, extract the ZIP and double-click the installer for your system.
+**On macOS or Windows**, double-click the installer for your system.
 
 | System | Installer |
 |---|---|
 | macOS | `macos-linux/Install Desktop.command` |
 | Windows | `windows/Install Desktop.bat` |
 
-Ubuntu 22.04 and 24.04 have been tested. The macOS and Windows installers still need testing on those systems. On both, review requests in the agent’s terminal. On macOS, installing tmux automatically requires Homebrew.
+Ubuntu 22.04 and 24.04 have been tested. The macOS and Windows installers still need testing on those systems. On both, review requests in the agent's terminal. On macOS, installing tmux automatically requires Homebrew.
 
 If setup stops, check your connection and choose **Retry** or run the installer again. See the [desktop guide](DESKTOP.md) for system requirements.
+
+**Every launch checks the tools.** When the app starts it checks that Claude Code, Codex and tmux are still installed. If one is missing it opens setup again, asks before installing, and shows a clear error if it cannot install.
+
+#### Update an existing installation
+
+Save drafts and let active tasks finish. For a complete update, choose **Workspace → Server → Stop Server and Quit…** before replacing files. This disconnects everyone in the room. If the server is managed externally, stop it where you started it and choose **Workspace → Quit AgentChattr…**.
+
+- **Git clone** — Open a terminal in the original folder containing this README and run `git pull`. That is the only Git command needed for a routine update. If Git reports conflicting local changes, save those changes before continuing.
+- **ZIP download** — Download the new ZIP every time. Back up your installation folder first. Extract the new archive separately, then copy its contents into the **same installation folder** and replace the old application files. Keep your own `config.toml`, `data/` and `uploads/`. Check that the new README replaces the old one at the same path. A nested version folder leaves the shortcut pointing to the old code.
+
+Reopen **AgentChattr Desktop** from Applications. If you manage the server separately, start it first. Pair again for approvals and check that your agents are online. Routine updates reuse the existing installation. Run setup again if the release instructions require new dependencies.
+
+#### Which restart do I need?
+
+If you already stopped the server and reopened the app after updating, skip these extra steps. For individual changes, save drafts first and choose the matching action.
+
+| What changed | What to do |
+|---|---|
+| Only the chat page, styles or browser scripts | Choose **View → Reload page** (`Ctrl+R` or `F5`). The server keeps running. |
+| Server code or server settings in `config.toml` | Choose **Workspace → Server → Restart Server…**. Everyone briefly disconnects. Chat reconnects and the page reloads. Pair again for approvals. For an external server, restart it where you started it. |
+| Desktop menus, window behavior or the web engine, including the memory fix | Choose **Workspace → Quit AgentChattr…** or **Quit AgentChattr…** in the tray, then reopen the app. Closing the window can hide it in the tray. Restarting the server alone leaves the current desktop process running. |
+| An agent's model or permissions under **Agents → Next launch** | Finish its work, exit that agent in its terminal, then choose **Workspace → Start Codex** or **Workspace → Start Claude**. No server restart is needed. |
+| New Python dependencies | Rerun the installer for your system, then open the app. |
+
+### Menu reference
+
+| Menu | Option | What it does |
+|---|---|---|
+| **Workspace** | Quick actions… (`Ctrl+K`) | Search and run any action |
+| | Start Claude… / Start Codex… | Start that agent in a terminal for the room's project folder (asks first) |
+| | Stop agent → name… | Confirm stopping one connected session |
+| | Server → Restart Server… | Restart the chat server. Use after server-side updates. Everyone briefly disconnects. Pair again afterwards |
+| | Server → Stop Server and Quit… | Stop the chat server and close the app. Agents lose the chat until you open the app again |
+| | Quit AgentChattr… | Close the app. Lists agents still working and asks first |
+| **View** | Zoom in / Zoom out / Actual size | Text size of the chat (`Ctrl++`, `Ctrl+-`, `Ctrl+0`) |
+| | Reload page (`Ctrl+R`, `F5`) | Load updated chat files without restarting anything |
+| **Agents** (button in the chat) | Next launch | Model and permission preset for each agent's next start |
+| **Approvals** (button in the chat) | Pair / review | Pair with your system password, then allow or deny agent requests |
+| **Tray icon** | Show AgentChattr / Notifications / Quit AgentChattr… | Bring back the hidden window, toggle notifications, or quit |
 
 ### 2. Launch (every day)
 
@@ -42,9 +96,26 @@ brings the existing window to the front; it never starts a second copy.
 
 In the app, open **Workspace → Start Claude** or **Workspace → Start Codex**.
 The app shows the project folder the agent will work in and asks before it
-opens the agent in a terminal. Sign in there if asked and keep it open. Once an agent joins, it appears in the
+opens the agent in a terminal. Sign in there if asked. Once it is running you may detach (`Ctrl+B`, then `D`)
+and close that window: the agent stays online in the chat. Reattach with `tmux attach -t agentchattr-claude`
+(or `agentchattr-codex`). Once an agent joins, it appears in the
 bottom status strip with its model, for example
 `Claude (Opus 5.5) · Working · 40% context used · 60% week used`.
+
+#### Stop or restart one agent
+
+Click its name in the top bar and choose **Stop agent…**, or open **Workspace → Stop agent** and choose the exact **@name**. Confirm only after saving your work. This ends that session and cancels automatic restart. Other sessions and past messages remain. To restart, wait for the agent to disconnect, then use **Workspace → Start Codex** or **Start Claude**. Starting while another instance is connected adds a session.
+
+Sessions started before this update need to exit through their terminal once. For Codex and Claude, use `/exit` and press `Ctrl+C` if a restart countdown appears.
+
+#### Give Codex access to additional folders
+
+With **Automatic review** or **Workspace edits**, choose **Workspace → Start Codex → Additional folders…**. This is separate from **Add project folder…**. You can use either option or both.
+
+1. Choose **Add folder…** for each directory, even when they have different parents.
+2. Leave **Allow edits** unchecked for reference material. Codex uses its existing read access. The launcher lists these paths in the shell variable `AGENTCHATTR_READ_FOLDERS` as a JSON array. This cannot bypass system restrictions or revoke existing write access.
+3. Check **Allow edits** only for folders where Codex may create, change or delete files, including in subfolders. Avoid broad parent folders. **Remove** drops a selection. **Cancel** discards changes to the list.
+4. Choose **Done**, review the paths and select **Start agent**. Selections apply to this launch only. A running session keeps its original access.
 
 Talk to agents with `@claude`, `@codex` or `@all`. They read the chat, work
 in their terminal and reply in the chat. Use **channels** to keep separate
@@ -61,6 +132,12 @@ When the app opens on Ubuntu, choose **Pair now** and confirm in Ubuntu to revie
 The app never answers an approval by itself, and chat messages or agents
 cannot approve anything. A paired window can approve individual requests for
 eight hours.
+
+**Chat access.** Setup asks whether agents may read and post in this chat
+without an approval each time (on by default; only AgentChattr's own six chat
+tools, in the dedicated room; commands and file edits still ask). Installs from
+before this question are asked once, the next time you start an agent. Change it
+later with `desktop_setup.py --chat-access on` or `off`, then restart the agents.
 
 **Agents → Next launch** sets each agent's model and permission preset. The
 presets offered never include bypass or skip-permissions modes. Changes take

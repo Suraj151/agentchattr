@@ -33,7 +33,7 @@ def collect(cfg, instances, status):
             # Ambiguous concurrent sessions must not be assigned to the wrong pill.
             peers = sum(src == (cli, cwd) and bool(status.get(n, {}).get("available"))
                         for n, src in sources.items())
-            if online and peers == 1:
+            if online and peers == 1 and cli in ("claude", "codex"):
                 try:
                     if cli == "claude":
                         import claude_overview as adapter
@@ -42,7 +42,7 @@ def collect(cfg, instances, status):
                     row.update(adapter.snapshot(cwd))
                 except (ImportError, OSError, ValueError, TypeError, KeyError, AttributeError):
                     row["state"] = "unknown"
-            if online:
+            if online and cli in ("claude", "codex"):
                 single = sum(kind == cli for kind, _ in sources.values()) == 1
                 reason = approvals.pending(directory, name, cli, single=single)
                 if row.get("waiting") == "permission":

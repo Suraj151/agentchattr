@@ -438,6 +438,7 @@ async function sendDesignRequest() {
     if (!agent || !desc) return;
     const modal = document.getElementById('session-launcher-modal');
     if (modal) modal.remove();
+    const done = window.beginActivity('Requesting a session draft…');
     try {
         const res = await fetch('/api/sessions/request-draft', {
             method: 'POST',
@@ -447,7 +448,7 @@ async function sendDesignRequest() {
         if (!res.ok) alert('Failed to send design request (HTTP ' + res.status + ')');
     } catch (e) {
         alert('Error: ' + e.message);
-    }
+    } finally { done(); }
 }
 
 function showCastPreview(templateId) {
@@ -499,6 +500,7 @@ async function launchSessionWithCast(templateId) {
     const modal = document.getElementById('session-launcher-modal');
     if (modal) modal.remove();
 
+    const done = window.beginActivity('Starting session…');
     try {
         const res = await fetch('/api/sessions/start', {
             method: 'POST',
@@ -517,7 +519,7 @@ async function launchSessionWithCast(templateId) {
         }
     } catch (e) {
         alert('Error starting session: ' + e.message);
-    }
+    } finally { done(); }
 }
 
 // ---------------------------------------------------------------------------
@@ -573,6 +575,7 @@ function toggleEndSessionConfirm(event) {
 async function endActiveSession() {
     if (!activeSession) return;
 
+    const done = window.beginActivity('Ending session…');
     try {
         const res = await fetch(`/api/sessions/${activeSession.id}/end`, {
             method: 'POST',
@@ -585,6 +588,7 @@ async function endActiveSession() {
     } catch (e) {
         alert('Error ending session: ' + e.message);
     } finally {
+        done();
         clearEndSessionConfirm();
     }
 }
@@ -674,6 +678,7 @@ async function launchDraftSession(draftMsgId) {
     const modal = document.getElementById('session-launcher-modal');
     if (modal) modal.remove();
 
+    const done = window.beginActivity('Starting session…');
     try {
         const res = await fetch('/api/sessions/start', {
             method: 'POST',
@@ -692,10 +697,11 @@ async function launchDraftSession(draftMsgId) {
         }
     } catch (e) {
         alert('Error: ' + e.message);
-    }
+    } finally { done(); }
 }
 
 async function saveDraft(msgId, btn) {
+    const done = window.beginActivity('Saving template…');
     try {
         const res = await fetch('/api/sessions/save-draft', {
             method: 'POST',
@@ -715,7 +721,7 @@ async function saveDraft(msgId, btn) {
         }
     } catch (e) {
         alert('Error: ' + e.message);
-    }
+    } finally { done(); }
 }
 
 function clearSessionTemplateDeleteConfirms() {

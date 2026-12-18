@@ -105,11 +105,11 @@ html[data-motion="reduce"] *, html[data-motion="reduce"] *::before, html[data-mo
     border-radius: inherit;
     box-shadow: 0 0 0 2px color-mix(in srgb, var(--agent-color, #4ade80) 45%, transparent);
     pointer-events: none;
-    will-change: opacity;
-    animation: working-breathe 2s ease-in-out infinite;
+    /* Steady ring (the former reduced-motion look). The 2 s pulse restarted on every
+       busy/ready flip while an agent works and drew ~120 frames each time: measured
+       8.5% page + 12% app CPU with one working agent, 2.5% + 1.0% with the steady ring. */
+    opacity: 0.6;
 }
-@keyframes working-breathe { 0%, 100% { opacity: 0.15; } 50% { opacity: 1; } }
-html[data-motion="reduce"] .status-pill.working::after { animation: none; opacity: 0.6; }
 
 /* ---------- Performance: long chat histories ----------
    The room renders its whole history (~800 messages, ~21k DOM nodes). Opening any dialog
@@ -122,3 +122,21 @@ html[data-motion="reduce"] .status-pill.working::after { animation: none; opacit
     content-visibility: auto;
     contain-intrinsic-size: auto 80px;
 }
+/* The entrance animation must not keep its end state ("both" fill). A filled transform
+   and opacity effect on every one of ~1100 messages made each frame (caret blink, status
+   change) re-layerize the page: ~3.5 ms per frame. The end state equals the normal style,
+   so dropping the forwards fill changes nothing on screen. */
+html.desktop .message { animation-fill-mode: backwards; }
+
+/* ---------- Memory: no endless animations in the desktop app ----------
+   Qt WebEngine's renderer keeps memory for every frame of a never-ending CSS
+   animation: measured +1.2 MiB/s with the working ring / spinners / guide pulses
+   running, 0.01 MiB/s with them stopped (7-11 GB after a few hours). In the
+   desktop app every animation plays once and stops on its last frame, which
+   for pulses, spins and glows is the same as the first. */
+html.desktop *, html.desktop *::before, html.desktop *::after {
+    animation-iteration-count: 1 !important;
+}
+
+/* Only startup history is withheld. Live arrivals keep their own visible anchor. */
+#messages.loading-history > .history-row { display: none !important; }

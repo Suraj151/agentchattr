@@ -40,6 +40,9 @@ APPROVAL_TEXT = (
     "authentication action. Ubuntu asks for your password now. You can turn it off later with "
     "desktop_setup.py --uninstall.")
 
+CHAT_ACCESS_TEXT = ("Let agents read and post in this chat without asking each time "
+                    "(only AgentChattr's own six chat tools; every other action still asks)")
+
 
 def offer_approvals(no_launch=False):
     """Offer in-app approvals only interactively, on a capable Linux desktop, once."""
@@ -57,7 +60,7 @@ def main():
         return 0 if prepare(print, lambda names: False) else 1
     from PySide6.QtCore import QThread, Signal, Qt
     from PySide6.QtWidgets import (QApplication, QDialog, QVBoxLayout, QLabel,
-                                   QProgressBar, QPushButton)
+                                   QProgressBar, QPushButton, QCheckBox)
 
     class Worker(QThread):
         message = Signal(str)
@@ -75,6 +78,8 @@ def main():
                 self.ready = False
 
     app = QApplication([])
+    from desktop_ui import widen_dialogs
+    widen_dialogs(app)
     worker = Worker()
     worker.approved = False
 
@@ -90,7 +95,13 @@ def main():
 
     dialog = Setup()
     dialog.setWindowTitle("AgentChattr Desktop")
-    dialog.setMinimumWidth(460)
+    # Room for the longest setup text (approvals) without wrapping into a cramped window.
+    dialog.setMinimumSize(560, 420)
+    screen = app.primaryScreen().availableGeometry() if app.primaryScreen() else None
+    width, height = 680, 560
+    if screen is not None:
+        width, height = min(width, int(screen.width() * .9)), min(height, int(screen.height() * .85))
+    dialog.resize(max(width, 560), max(height, 420))
     layout = QVBoxLayout(dialog)
     layout.setContentsMargins(28, 24, 28, 24)
     layout.setSpacing(16)
@@ -107,6 +118,11 @@ def main():
         layout.addWidget(widget)
     worker.message.connect(info.setText)
 
+    chat = QCheckBox(CHAT_ACCESS_TEXT)
+    chat.setChecked(True)
+    chat.hide()
+    layout.addWidget(chat)
+
     later = QPushButton("Not now")
     later.setMinimumHeight(36)
     later.hide()
@@ -118,11 +134,12 @@ def main():
             self.error = ""
             try:
                 import desktop_setup
-                desktop_setup.enable()
+                desktop_setup.enable(chat_access=self.chat_access)
             except BaseException as exc:  # includes a cancelled password dialog
                 self.error = str(exc) or type(exc).__name__
 
     enabler = Enable()
+    enabler.chat_access = False
 
     def ask_approvals():
         approvals["asked"] = True
@@ -130,6 +147,7 @@ def main():
         title.setText("Approvals")
         info.setText(APPROVAL_TEXT)
         button.setText("Turn on (asks for your password)")
+        chat.show()
         button.show()
         later.show()
 
@@ -178,6 +196,8 @@ def main():
             later.hide()
             bar.show()
             info.setText("Waiting for your system password…")
+            enabler.chat_access = chat.isChecked()
+            chat.hide()
             enabler.start()
             return
         if not worker.failed:

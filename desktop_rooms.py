@@ -22,6 +22,8 @@ def choose(conflict):
     from qtpy import QtWidgets, QtWebEngineWidgets  # initialize WebEngine before QApplication
     global _app
     _app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
+    from desktop_ui import widen_dialogs
+    widen_dialogs(_app)
     box = QtWidgets.QMessageBox()
     box.setWindowTitle("AgentChattr Desktop")
     box.setText("Choose a room")

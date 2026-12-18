@@ -124,7 +124,7 @@ class Fixture(SimpleHTTPRequestHandler):
             agent = dict(name="codex", provider="codex", label="Codex", state=Fixture.activity, updated=now,
                          model="gpt-6", tokens=100, capacity=1000, weekly_left=60,
                          permissions="read-only", preset="default",
-                         choices=["default", "read-only"],
+                         choices=["default", "workspace-write", "auto-review", "read-only"],
                          children=[dict(name="Probe", state="tool", updated=now)])
             if self.pending.is_set():
                 agent.update(state="approval", approval="Synthetic fixture prompt")
@@ -227,6 +227,31 @@ def exercise(ws, url):
         evaluate(frameDoc + ".querySelector('form button').click()")
         wait_for(frameDoc + ".querySelector('main').innerText.includes('Review privately')")
         assert evaluate("!" + frameDoc + ".querySelector('main').innerText.includes('Run once')")
+        # Render synthetic cards without submitting decisions or changing the queue.
+        assert evaluate("""(() => {
+            const frame = document.querySelector('#ov-panel').contentWindow;
+            const card = (tool, input) => frame.show({tool, provider:'codex', deadline:Date.now()/1000+30,
+                detail:JSON.stringify({tool_input:input})});
+            const send = card('mcp__agentchattr__chat_send', {channel:'general', reply_to:42,
+                message:'<img>\\nsecond', image_path:'/fixture', extra:true});
+            const read = card('mcp__agentchattr__chat_read', {limit:10});
+            const masked = card('mcp__agentchattr__chat_send', {message:'[masked]'});
+            const text = send.querySelector('pre').textContent;
+            return text.includes('Channel: general') && text.includes('Reply to: 42')
+                && text.includes('Image: /fixture') && text.includes('<img>\\nsecond')
+                && text.includes('true') && !text.includes('tool_input') && !send.querySelector('img')
+                && send.querySelector('details').textContent.includes('tool_input')
+                && send.textContent.includes('Send once') && !masked.textContent.includes('Send once')
+                && read.textContent.includes('Read once') && read.textContent.includes('Message limit: 10');
+        })()""")
+        assert evaluate("""(() => {
+            const frame = document.querySelector('#ov-panel').contentWindow;
+            frame.privateHandoff('Codex');
+            const notice = frame.document.getElementById('private-handoff');
+            const ok = notice.textContent.includes('agent terminal') && !notice.textContent.includes('[masked]');
+            notice.querySelector('button').click();
+            return ok && !notice.isConnected;
+        })()""")
         Fixture.masked.clear()
         wait_for("document.querySelector('#approvals-toggle').textContent === 'Approvals'")
         evaluate("document.querySelector('#approvals-close').click(); sessionStorage.clear()")
@@ -251,6 +276,34 @@ def exercise(ws, url):
             time.sleep(.05)
         else:
             raise AssertionError("Fixture did not finish loading")
+        # Replay the shipped script in a fresh frame without waiting a minute.
+        assert evaluate("typeof window.gc === 'undefined'")
+        assert evaluate("Array.from(document.scripts).some(s => s.src.endsWith('/static/desktop.js?v=3'))")
+        script = json.dumps((STATIC / "desktop.js").read_text(encoding="utf8"))
+        assert evaluate("""(() => {
+            const results = [];
+            for (const exposed of [false, true]) {
+                const frame = document.createElement('iframe');
+                document.body.append(frame);
+                try {
+                    const w = frame.contentWindow;
+                    let calls = 0, timer, idle;
+                    if (exposed) w.gc = () => calls++;
+                    w.setInterval = (fn, ms) => { if (ms === 60000) timer = fn; };
+                    w.requestIdleCallback = fn => { idle = fn; };
+                    const tag = w.document.createElement("script");
+                    tag.textContent = """ + script + """;
+                    w.document.head.append(tag);
+                    if (!w.AgentchattrAppearance) throw Error("desktop.js failed to load");
+                    if (timer) timer();
+                    if (calls) throw Error('GC ran before idle');
+                    if (idle) idle();
+                    results.push([!!timer, !!idle, calls]);
+                } finally { frame.remove(); }
+            }
+            return results;
+        })()""") == [[False, False, 0], [True, True, 1]]
+        print("Browser without GC and simulated desktop idle GC passed", width)
         assert evaluate("""(() => {
             const b = document.querySelector('#overview-toggle');
             const r = b.getBoundingClientRect();
@@ -290,6 +343,10 @@ def exercise(ws, url):
         assert evaluate("document.querySelector('.ov-row strong').textContent === 'Codex (gpt-6)'")
         evaluate("document.querySelector('#overview-toggle').click()")
         wait_for("!!document.querySelector('.ov-save')")
+        evaluate("(() => {const s=document.querySelector('select[name=preset]');s.value='workspace-write';s.dispatchEvent(new Event('change'))})()")
+        assert "You review requests" in evaluate("document.querySelector('.ov-policy').textContent")
+        evaluate("(() => {const s=document.querySelector('select[name=preset]');s.value='auto-review';s.dispatchEvent(new Event('change'))})()")
+        assert "approve or deny" in evaluate("document.querySelector('.ov-policy').textContent")
         evaluate("(() => {const s=document.querySelector('select[name=preset]');s.value='read-only';s.dispatchEvent(new Event('change'))})()")
         wait_for("document.querySelector('.ov-save').textContent === 'Pair to review changes'")
         assert evaluate("document.querySelector('.ov-policy').textContent.includes('request approval for writes')")
@@ -330,6 +387,14 @@ def exercise(ws, url):
         wait_for("document.querySelector('#approvals-dialog').open && !document.querySelector('#agent-overview').open && document.querySelector('#ov-panel').contentDocument.querySelector('main strong')?.textContent.includes('run this command')")
         evaluate("document.querySelector('#approvals-close').click()")
         evaluate("document.querySelector('#agent-status').innerHTML = '<div class=\"status-pill available\" id=\"status-codex\"><span class=\"status-dot\"></span></div>'")
+        evaluate("""(() => {
+            window.pywebview = {api:{request_stop: async name => { window.stopTarget = name; return true; }}};
+            showPillPopover(document.querySelector('#status-codex'),
+                {name:'codex-2', label:'Second', mode:'rename', color:'#888'});
+            document.querySelector('.pill-stop-agent').click();
+            delete window.pywebview;
+        })()""")
+        assert evaluate("window.stopTarget === 'codex-2' && !document.querySelector('.pill-popover')")
         def check_activity(state, label):
             Fixture.activity = state
             evaluate("document.dispatchEvent(new Event('visibilitychange'))")
@@ -343,6 +408,27 @@ def exercise(ws, url):
                     p.classList.contains('working') === ['working','tool','active'].includes(row.dataset.state);
             })()"""), state
         check_activity('working', 'Working')
+        assert evaluate("""(() => {
+            const pill = document.querySelector('#status-codex');
+            const msg = document.createElement('div');
+            msg.className = 'message';
+            msg.innerHTML = '<span class="msg-sender">codex</span><button class="bubble-role"></button>';
+            document.body.append(msg);
+            const status = {codex:{available:true, busy:true, role:'builder'}};
+            updateStatus(status);
+            const button = msg.querySelector('button');
+            const text = button.firstChild;
+            updateStatus(status);
+            const unchanged = text === button.firstChild && button.textContent === 'builder';
+            updateStatus({codex:{available:true, busy:true, role:'reviewer'}});
+            msg.remove();
+            const root = document.documentElement;
+            const desktop = root.classList.contains('desktop');
+            root.classList.add('desktop');
+            const iterations = getComputedStyle(pill, '::after').animationIterationCount;
+            root.classList.toggle('desktop', desktop);
+            return unchanged && button.textContent === 'reviewer' && iterations === '1';
+        })()""")
         check_activity('idle', 'Ready')
         check_activity('tool', 'Using a tool')
         check_activity('offline', 'Offline')

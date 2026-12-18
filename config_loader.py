@@ -156,16 +156,27 @@ def load_config(root: Path | None = None) -> dict:
                  and json.loads(fresh.read_text()).get("dedicated_room") is True)
     if dedicated:
         # Fresh desktop install: agents left on the template default ".." use the dedicated room.
-        for provider in ("claude", "codex"):
+        for provider in ("claude", "codex", "gemini"):
             agent = config.get("agents", {}).get(provider)
             if agent and Path(agent.get("command", "")).stem == provider and agent.get("cwd", "..") == "..":
                 agent["cwd"] = str((root / "data/desktop-room").resolve())
     if marker.is_file() and not json.loads(marker.read_text()).get("preserve_room"):
-        for provider in ("claude", "codex"):
+        for provider in ("claude", "codex", "gemini"):
             agent = config.get("agents", {}).get(provider)
             if agent and Path(agent.get("command", "")).stem == provider:
                 agent["cwd"] = str((root / "data/desktop-room").resolve())
 
+    # Optional CLI for existing desktop installs with a two-agent config.
+    # Never infer a writable project from the other agents' working folders.
+    import shutil
+    agents = config.get("agents", {})
+    if "gemini" not in agents and shutil.which("gemini"):
+        room = root / "data/desktop-room"
+        if not room.is_dir():
+            room = Path.home() / ".local/state/agentchattr/room"
+        if room.is_dir() and not room.is_symlink():
+            agents["gemini"] = dict(command="gemini", cwd=str(room.resolve()),
+                                    label="Gemini", color="#4285f4")
     _apply_env_overrides(config)
 
     return config

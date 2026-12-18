@@ -407,7 +407,7 @@ def _vt_keepalive_thread():
     t.start()
 
 
-def run_agent(command, extra_args, cwd, env, queue_file, agent, no_restart, start_watcher, strip_env=None, pid_holder=None, session_name=None, inject_env=None, inject_delay: float = 0.3, enter_backend: str = "console_input"):
+def run_agent(command, extra_args, cwd, env, queue_file, agent, no_restart, start_watcher, strip_env=None, pid_holder=None, session_name=None, inject_env=None, inject_delay: float = 0.3, enter_backend: str = "console_input", stop_requested=None):
     """Run agent as a direct subprocess, inject via Win32 console."""
     # Newer codex/claude/etc TUIs require VT processing on the parent console;
     # without this, ANSI escape sequences leak as text into the terminal.
@@ -424,15 +424,26 @@ def run_agent(command, extra_args, cwd, env, queue_file, agent, no_restart, star
             proc = subprocess.Popen([command] + extra_args, cwd=cwd, env=env)
             if pid_holder is not None:
                 pid_holder[0] = proc.pid
-            proc.wait()
+            while proc.poll() is None:
+                if stop_requested and stop_requested():
+                    proc.terminate()
+                    proc.wait()
+                    return
+                try:
+                    proc.wait(timeout=.5)
+                except subprocess.TimeoutExpired:
+                    pass
             if pid_holder is not None:
                 pid_holder[0] = None
 
-            if no_restart:
+            if no_restart or (stop_requested and stop_requested()):
                 break
 
             print(f"\n  {agent.capitalize()} exited (code {proc.returncode}).")
             print(f"  Restarting in 3s... (Ctrl+C to quit)")
-            time.sleep(3)
+            for _ in range(6):
+                time.sleep(.5)
+                if stop_requested and stop_requested():
+                    return
         except KeyboardInterrupt:
             break

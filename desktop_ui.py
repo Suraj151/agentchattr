@@ -11,7 +11,7 @@ This module owns: the window, close-to-tray, the quit confirmation, the tray ico
 (pending count and agent states) and desktop notifications.
 
 Security model
-- Read only. Nothing here approves, denies or changes anything. Decisions stay in
+- Stop requests require native confirmation. Command approvals stay in
   the paired owner panel (the polkit Pair flow), because an agent can launch this
   program too, so running in-process is not a trust boundary.
 - The JavaScript API answers only while the window shows the server's own origin.
@@ -37,6 +37,19 @@ TITLE = "AgentChattr"
 _TOKEN = re.compile(r'__SESSION_TOKEN__\s*=\s*"([0-9a-f]{16,128})"')
 _NAME = re.compile(r"[A-Za-z0-9_.-]{1,64}")
 _STATES = {"working", "active", "tool", "busy", "idle", "approval", "offline", "unknown", "thinking", "waiting"}
+
+
+# Only the text label (Qt names it "qt_msgbox_label"); the icon label keeps its own size.
+DIALOG_STYLE = "QMessageBox QLabel#qt_msgbox_label { min-width: 480px; }"
+
+
+def widen_dialogs(app) -> None:
+    """Give every message box room for its text (applied once per QApplication)."""
+    if app is None:
+        return
+    sheet = app.styleSheet() or ""
+    if DIALOG_STYLE not in sheet:
+        app.setStyleSheet((sheet + "\n" + DIALOG_STYLE).strip())
 
 
 def desktop_headers(port):
@@ -207,7 +220,7 @@ def quit_message(snap: Snapshot, owns_server: bool = False) -> str:
 
 
 class DesktopApi:
-    """Exposed to the page as window.pywebview.api. Read only, origin checked."""
+    """Exposed to the page as window.pywebview.api. Origin checked. Stop requests require a native dialog."""
 
     def __init__(self, ui: "DesktopUi"):
         self._ui = ui
@@ -228,11 +241,27 @@ class DesktopApi:
                 "agents": [{"name": a.name, "label": a.label, "state": a.state, "model": a.model}
                            for a in snap.agents]}
 
+    def request_stop(self, name):
+        if not self._trusted() or not isinstance(name, str) or not _NAME.fullmatch(name):
+            return False
+        bridge = getattr(self._ui, "stop_bridge", None)
+        if bridge is None or getattr(getattr(self._ui, "room_server", None), "guest", False):
+            return False
+        from desktop_agents import live_instances
+        row = live_instances(self._ui.data_dir).get(name)
+        if not row:
+            return False
+        bridge.requested.emit(name, row["token"])
+        return True
+
     def notifications(self, on=None):
         if not self._trusted():
             return None
         if isinstance(on, bool):
             self._ui.notifier.enabled = on
+            tray = getattr(self._ui, "tray", None)
+            if tray is not None and hasattr(tray, "sync_notifications"):
+                tray.sync_notifications(on)
         return self._ui.notifier.enabled
 
 
@@ -287,6 +316,13 @@ class _Tray:
         self._tray.messageClicked.connect(self._ui.show)
         self._tray.setToolTip(TITLE)
         self._tray.show()
+
+    def sync_notifications(self, on):
+        """Keep the tray checkbox in step when Settings changes the same switch."""
+        def apply():
+            if self._tray and self._notify.isChecked() != on:
+                self._notify.setChecked(on)
+        self._run(apply)
 
     def _activated(self, reason):
         if reason in (self.QtWidgets.QSystemTrayIcon.Trigger, self.QtWidgets.QSystemTrayIcon.DoubleClick):

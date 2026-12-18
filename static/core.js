@@ -43,3 +43,15 @@ const Hub = (() => {
 // Make Hub available globally during the transition period.
 // Once all modules use ES imports, this can be removed.
 window.Hub = Hub;
+
+// Only explicit user actions show progress. Short requests never flash a notice.
+window.beginActivity = function (text) {
+    const notice = document.createElement('div');
+    notice.className = 'toast toast--visible';
+    notice.setAttribute('role', 'status');
+    notice.textContent = text;
+    const timer = setTimeout(() => {
+        (document.querySelector('dialog[open]') || document.body).appendChild(notice);
+    }, 200);
+    return () => { clearTimeout(timer); notice.remove(); };
+};

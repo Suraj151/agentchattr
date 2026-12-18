@@ -195,7 +195,8 @@ def create_panel(code, timeout=300, key=None, *, authenticate=None):
         if awaiting_pair and (app_proof is None or (not pairing and time.monotonic() >= standby_until)):
             return {"decision": "defer"}
         provider, tool, detail = (body.get(k) for k in ("provider", "tool", "detail"))
-        if (provider not in ("codex", "claude") or not isinstance(tool, str) or
+        if (provider not in ("codex", "claude", "gemini") or
+                (provider == "gemini" and tool != "Save launch settings") or not isinstance(tool, str) or
                 not 0 < len(tool) <= 128 or not isinstance(detail, str) or not detail.strip() or
                 (not awaiting_pair and (not session or time.monotonic() >= expires)) or len(pending) >= 8):
             return {"decision": "defer"}

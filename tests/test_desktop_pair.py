@@ -310,7 +310,7 @@ class HeldBeforePairingTests(unittest.IsolatedAsyncioTestCase):
         desk, hook = self.panel()
         await self.standby(desk)
         detail = "curl -H 'Authorization: [masked]' https://example.invalid"
-        task = asyncio.create_task(self.signed(hook, self.body(detail=detail, review=True)))
+        task = asyncio.create_task(self.signed(hook, self.body(provider="codex", detail=detail, review=True)))
         seen = await self.wait_count(desk, 1)
         self.assertNotIn("Authorization", seen.text)
         owner = {"X-Owner": (await desk.post("/pair-desktop", json={"pair": True})).json()["owner"]}

@@ -1,0 +1,146 @@
+"""Run with the desktop Python and Chrome. Synthetic fixture only, no live server.
+
+Opens the Settings dialog, switches categories, searches, expands a "?" note,
+checks custom room values survive, and checks the 375 px layout.
+"""
+import json
+import time
+import overview
+
+
+def exercise(ws, url):
+    seq = 0
+    def call(method, **params):
+        nonlocal seq
+        seq += 1
+        ws.send(json.dumps(dict(id=seq, method=method, params=params)))
+        while True:
+            r = json.loads(ws.recv(timeout=15))
+            if r.get('id') == seq:
+                return r['result']
+
+    def js(expr):
+        r = call('Runtime.evaluate', expression=expr, returnByValue=True)
+        assert 'exceptionDetails' not in r, r
+        return r['result'].get('value')
+
+    def wait(expr):
+        for _ in range(160):
+            if js(expr):
+                return
+            time.sleep(.05)
+        raise AssertionError((expr, js("window.testErrors")))
+
+    def key(k, code, vk, mods=0, text=None):
+        extra = dict(text=text) if text else {}
+        call('Input.dispatchKeyEvent', type='keyDown' if text else 'rawKeyDown', key=k, code=code,
+             windowsVirtualKeyCode=vk, modifiers=mods, **extra)
+        call('Input.dispatchKeyEvent', type='keyUp', key=k, code=code, windowsVirtualKeyCode=vk, modifiers=mods)
+
+    def find(q):
+        js("(s => { s.value = %s; s.dispatchEvent(new Event('input')); })(document.querySelector('#settings-search'))" % json.dumps(q))
+
+    visible = "(s => { const e = document.querySelector(s); return !!e && e.getClientRects().length > 0; })"
+    call("Page.enable")
+    call('Page.addScriptToEvaluateOnNewDocument', source="""
+        window.testErrors = []; window.addEventListener("error", e => testErrors.push(e.message));
+        window.WebSocket = class {
+            static OPEN = 1;
+            constructor() { window.testWS = this; this.readyState = 1; window.sent = []; }
+            send(d) { sent.push(JSON.parse(d)); }
+        };
+        window.deliver = e => testWS.onmessage({data: JSON.stringify(e)});
+    """)
+    for width, height in ((1280, 800), (375, 740)):
+        call('Emulation.setDeviceMetricsOverride', width=width, height=height, deviceScaleFactor=2, mobile=width < 600)
+        call('Page.navigate', url=url + '/')
+        wait("!!window.testWS?.onmessage && !!window.SettingsDialog && !!document.querySelector('#settings-dialog')")
+        js("deliver({type:'settings',data:{username:'tester',font:'serif',history_limit:300,rules_refresh_interval:15,max_agent_hops:7}})")
+        js("deliver({type:'agents',providers:{gemini:{label:'Gemini',installed:false}},data:{claude:{label:'Claude',color:'#da7756'},codex:{label:'Codex',color:'#10a37f'}}})")
+        js("deliver({type:'history',messages:[]}); deliver({type:'history_complete'})")
+        assert js("document.querySelector('#settings-bar').hidden")
+
+        # Gear opens the dialog on General, with the moved controls.
+        js("document.querySelector('#settings-toggle').click()")
+        wait("document.querySelector('#settings-dialog').open")
+        assert js("document.activeElement.id") == 'settings-search'
+        assert js(visible + "('#setting-username')")
+        assert js("document.querySelector('#setting-username').value") == 'tester'
+        assert not js(visible + "('#appearance-theme')")
+
+        # Switch categories by click and by arrow keys.
+        js("document.querySelector('#sd-tab-appearance').click()")
+        assert js(visible + "('#appearance-theme')") and not js(visible + "('#setting-username')")
+        js("document.querySelector('#sd-tab-appearance').focus()")
+        key('ArrowDown', 'ArrowDown', 40)
+        assert js("document.activeElement.id") == 'sd-tab-sounds'
+        assert js(visible + "('#sound-default')")
+        assert js(visible + "('#sound-gemini')")
+        assert js("document.querySelector('#sd-panel-agents').textContent.includes('Gemini · CLI not installed')")
+        assert js("!agentConfig.gemini")
+        if width == 1280:
+            js("const g=document.querySelector('#sound-gemini'); g.value='none'; g.dispatchEvent(new Event('change'))")
+        assert js("document.querySelector('#sound-gemini').value") == 'none'
+        js("deliver({type:'agents',data:{gemini:{label:'Gemini'}}})")
+        wait("document.querySelectorAll('#sound-gemini').length === 1")
+        assert js("document.querySelector('#sound-gemini').value") == 'none'
+        assert js("document.querySelector('#sd-tab-sounds').getAttribute('aria-selected')") == 'true'
+
+        # Search filters across categories.
+        find('loop')
+        assert js(visible + "('#setting-hops')")
+        assert not js(visible + "('#sound-default')")
+        find('sound')
+        assert js(visible + "('#sound-default')") and not js(visible + "('#setting-hops')")
+        find('zzzz')
+        assert js(visible + "('.sd-empty')")
+        find('')
+
+        # "?" expands an accessible paragraph, by keyboard.
+        js("document.querySelector('#sd-tab-general').click()")
+        js("document.querySelector('#sd-panel-general .sd-help-btn').focus()")
+        assert js("document.querySelector('#sd-panel-general .sd-help').hidden")
+        key('Enter', 'Enter', 13, text='\r')
+        assert js("document.querySelector('#sd-panel-general .sd-help-btn').getAttribute('aria-expanded')") == 'true'
+        assert not js("document.querySelector('#sd-panel-general .sd-help').hidden")
+
+        # Changing Name must not reset custom room values.
+        js("""(n => { n.focus(); n.value = 'renamed'; n.dispatchEvent(new Event('input')); n.blur(); })(
+              document.querySelector('#setting-username'))""")
+        sent = js("sent.filter(m => m.type === 'update_settings').pop().data")
+        assert sent['username'] == 'renamed', sent
+        assert sent['history_limit'] == 300 and sent['rules_refresh_interval'] == 15 and sent['font'] == 'serif', sent
+        assert sent['max_agent_hops'] == 7, sent
+
+        # Fits the viewport; categories stack on top when narrow.
+        assert js("""(() => { const d = document.querySelector('#settings-dialog'), r = d.getBoundingClientRect();
+            return r.left >= 0 && r.right <= innerWidth + 0.5 && r.top >= 0 && r.bottom <= innerHeight + 0.5 &&
+                   d.scrollWidth <= d.clientWidth; })()"""), width
+        stacked = js("""document.querySelector('.sd-nav').getBoundingClientRect().bottom <=
+                        document.querySelector('.sd-main').getBoundingClientRect().top + 1""")
+        assert stacked == (width < 620), (width, stacked)
+
+        # Escape closes, Ctrl+, reopens.
+        js("document.querySelector('#settings-search').focus()")
+        key('Escape', 'Escape', 27)
+        wait("!document.querySelector('#settings-dialog').open")
+        key(',', 'Comma', 188, 2)
+        wait("document.querySelector('#settings-dialog').open")
+        js("SettingsDialog.close()")
+        assert not js("window.testErrors.length"), js("window.testErrors")
+        print(f"Settings dialog passed at {width}x{height}", flush=True)
+
+    # Desktop mode adds the Desktop app category.
+    call('Emulation.setDeviceMetricsOverride', width=1280, height=800, deviceScaleFactor=1, mobile=False)
+    call('Page.navigate', url=url + '/?desktop=1')
+    wait("!!window.SettingsDialog && !!document.querySelector('#settings-dialog')")
+    js("document.querySelector('#pair-welcome')?.open && document.querySelector('#pair-later').click()")
+    js("SettingsDialog.open('desktop')")
+    assert js(visible + "('#sd-panel-desktop')")
+    assert js("!document.querySelector('#sd-tab-desktop').hidden")
+    print("Settings dialog desktop category passed", flush=True)
+
+
+if __name__ == '__main__':
+    overview.exercise = exercise
+    overview.main()

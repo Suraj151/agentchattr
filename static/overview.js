@@ -13,7 +13,7 @@
     }
     const states = { approval: 'Approval in terminal',  working: 'Working', tool: 'Using a tool', idle: 'Ready', unknown: 'No recent signal',
         offline: 'Offline', active: 'Working' };
-    const labels = { default: 'Launcher defaults', 'read-only': 'Read only', plan: 'Plan mode', acceptEdits:'Accept edits', auto:'Auto', locked:'Read only · No escalation' };
+    const labels = { 'auto-review':'Automatic review', 'workspace-write':'Workspace edits', default: 'Launcher defaults', 'read-only': 'Read only', plan: 'Plan mode', acceptEdits:'Accept edits', auto:'Auto', locked:'Read only · No escalation' };
     const headers = { 'X-Session-Token': window.__SESSION_TOKEN__ || '' };
     const busy = state => ['working', 'tool', 'active'].includes(state);
     function el(tag, text, cls) {
@@ -132,8 +132,12 @@
     }
     const policies = {
         default: ['Use launcher settings', 'Keep the permissions configured in the launcher and CLI.'],
+        'auto-review': ['Automatic review', 'Codex can run commands and edit or delete files in writable folders. It automatically reviews requests in the initial conversation and may approve or deny them. Requires --approve-for-me support.'],
+        'workspace-write': ['Workspace edits · ask to escalate', 'Codex can run commands and edit or delete files in writable folders without asking. You review requests for additional access. Add a project folder when starting Codex.'],
         'read-only': ['Read only · ask to escalate', 'Codex can read files and request approval for writes or restricted commands.'],
         locked: ['Read only · block escalation', 'Codex stays read only. Commands needing more access fail without asking.'],
+        ask: ['Ask before tools', 'Gemini uses its default tool approval mode. Review prompts in the terminal.'],
+        auto_edit: ['Allow file edits', 'Gemini can edit files automatically. Review other tool requests in the terminal.'],
         plan: ['Plan only', 'Claude can inspect and plan. Approve a plan before implementation.'],
         acceptEdits: ['Accept file edits', 'Claude can edit files without asking. Other actions may need approval.'],
         auto: ['Automatic review', 'Claude evaluates actions automatically. Some actions run without asking you.']
@@ -224,6 +228,11 @@
                 refresh();
             }
         };
+        if (a.provider === 'codex' && !a.choices.includes('auto-review')) {
+            box.append(el('p', 'Automatic review is missing from the running server. Save drafts, then use Workspace → Server → Restart Server or restart the external room server.', 'ov-help'));
+        }
+        if (a.provider === 'gemini')
+            box.append(el('small', 'Gemini folder trust and tool requests stay in its terminal. Model availability depends on your CLI and account.'));
         box.append(el('strong','Next launch'), menu('Model', a.models || ['default'], 'model'),
                    menu('Permissions', a.choices, 'preset'), description, info, submit);
         return box;
@@ -279,6 +288,7 @@
         toggle.classList.remove('ov-pending');
     }
     function setBrowserCount(count) {
+        if (browserCount === count) return;
         browserCount = count;
         document.querySelector('#ov-count').textContent = count ? '(' + count + ' pending)' : '';
         updateBadge();
@@ -322,12 +332,49 @@
         dialog.scrollTop = 0;
     }
     // Approvals live in their own window, separate from the agent overview.
+    const progress = el('p', '', 'ov-help');
+    progress.id = 'approval-progress';
+    progress.setAttribute('role', 'status');
+    progress.hidden = true;
+    terminalList.before(progress);
+    let slowTimer, timeoutTimer, preparedAt = 0;
+    function finishCheck() {
+        clearTimeout(slowTimer);
+        clearTimeout(timeoutTimer);
+        progress.hidden = true;
+        approvalsToggle.removeAttribute('aria-busy');
+    }
+    function prepareApprovals() {
+        if (!panelRoom || !frame.src || frame.hidden) return;
+        preparedAt = performance.now();
+        finishCheck();
+        progress.textContent = 'Checking for approval requests…';
+        progress.hidden = false;
+        approvalsToggle.setAttribute('aria-busy', 'true');
+        slowTimer = setTimeout(() => {
+            progress.textContent = 'Still checking the private panel… You can close this window while it loads.';
+        }, 900);
+        timeoutTimer = setTimeout(() => {
+            finishCheck();
+            if (!approvals.open) return;
+            progress.hidden = false;
+            progress.textContent = 'No response yet. Check the agent terminal or reopen Approvals to retry.';
+        }, 7000);
+        frame.contentWindow?.postMessage({type:'refresh'}, origin);
+    }
+    // Start the read on press. Only a click opens the dialog, never a hover or a background update.
+    approvalsToggle.addEventListener('pointerdown', e => {
+        if (e.button === 0 && e.isPrimary) prepareApprovals();
+    });
+    approvals.addEventListener('close', () => {
+        preparedAt = 0;
+        finishCheck();
+    });
     function openApprovals() {
+        if (!preparedAt || performance.now() - preparedAt > 600) prepareApprovals();
+        preparedAt = 0;
         if (!approvals.open) approvals.showModal();
-        approvals.scrollTop = 0;
         if (panelRoom && (!frame.src || frame.hidden || Date.now() - lastSeen > 5000)) connectOwner();
-        // Ask the loaded panel to fetch pending requests immediately.
-        if (frame.src && frame.contentWindow) frame.contentWindow.postMessage({type: 'refresh'}, origin);
     }
     function renderTerminalWaits(agents) {
         const rows = agents.filter(a => a.approval).map(a => {
@@ -455,6 +502,7 @@
                 frame.src = origin + '/';
             }
         } catch {
+            finishCheck();
             frame.hidden = true;
             showPair('offline');
             frame.removeAttribute('src');
@@ -467,6 +515,7 @@
         if (e.origin !== origin || e.source !== frame.contentWindow) return;
         if (e.data?.type === 'owner-ready') {
             lastSeen = Date.now();
+            if (['code', 'waiting', 'retry', 'reconnecting'].includes(e.data.state)) finishCheck();
             showPair(e.data.state, Number.isInteger(e.data.seconds) ? e.data.seconds : 0);
             frame.hidden = false;
             hint.hidden = true;
@@ -475,6 +524,7 @@
         if (e.data?.type !== 'approval-count') return;
         const n = e.data.count;
         if (!Number.isInteger(n) || n < 0 || n > 8) return;
+        finishCheck();
         // Update the badge without interrupting a draft or reopening a dismissed request.
         setBrowserCount(n);
     });
@@ -507,7 +557,12 @@
             const { agents } = await res.json();
             latest = agents;
             received = new Date();
-            const key = JSON.stringify(agents);
+            // Ignore log timestamps, model lists and other details not shown in the strip.
+            const key = JSON.stringify(agents.map(a => [
+                a.name, a.label, a.provider, a.state, a.approval, a.tool, a.model,
+                a.context_left, a.capacity, a.tokens, a.session_left, a.weekly_left,
+                (a.children || []).filter(c => busy(c.state)).length
+            ]));
             if (key !== stripKey) {
                 updateStrip(agents);
                 announce(agents);
@@ -531,10 +586,15 @@
         refresh();
 
     };
-    setInterval(refresh, 3000);
+    // Hidden window: skip the poll; visibilitychange below refreshes as soon as it is shown.
+    setInterval(() => { if (!document.hidden) refresh(); }, 3000);
     refresh();
     document.querySelector('#overview-close').onclick = () => dialog.close();
-    approvalsToggle.onclick = () => { openApprovals(); refresh(); };
+    approvalsToggle.onclick = () => {
+        openApprovals();
+        // Give the dialog its first paint before updating unrelated agent cards.
+        requestAnimationFrame(() => setTimeout(() => { if (approvals.open) refresh(); }, 0));
+    };
     document.querySelector('#approvals-close').onclick = () => approvals.close();
     document.addEventListener('visibilitychange', () => {
         refresh();

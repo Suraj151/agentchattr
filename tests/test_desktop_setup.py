@@ -67,10 +67,60 @@ class OptInApprovalTests(TestCase):
         self.assertTrue(self.ds.enable())
         state = json.loads(self.ds.MARKER.read_text())
         self.assertTrue(state["created_policy"])
-        self.assertFalse(state["chat_access"])  # never widened by the setup window
+        self.assertFalse(state["chat_access"])  # only widened with the owner's explicit consent
         for relative in FILES.values():
             self.assertTrue((self.ds.ROOM / relative).is_file())
         self.assertFalse(self.ds.enable())  # second call is a no-op
+
+    def test_chat_access_consent_reaches_agent_launch(self):
+        from launch_settings import room_chat_args
+        self.ds.install_action = lambda: True
+        self.assertTrue(self.ds.enable(chat_access=True))
+        data, room = self.ds.MARKER.parent, self.ds.ROOM
+        codex = room_chat_args(data, room, "codex")
+        self.assertIn('mcp_servers.agentchattr.tools.chat_send.approval_mode="approve"', codex)
+        self.assertEqual(len(codex), 12)  # six chat tools only
+        self.assertEqual(len(room_chat_args(data, room, "claude")), 7)
+        self.assertEqual(room_chat_args(data, data, "codex"), [])  # other folders: never
+
+    def test_set_chat_access_for_existing_install(self):
+        from launch_settings import room_chat_args
+        self.assertFalse(self.ds.set_chat_access(True))  # not set up: nothing written
+        self.assertFalse(self.ds.MARKER.exists())
+        self.ds.install_action = lambda: True
+        self.ds.enable()
+        before = json.loads(self.ds.MARKER.read_text())
+        data, room = self.ds.MARKER.parent, self.ds.ROOM
+        self.assertEqual(room_chat_args(data, room, "codex"), [])
+        self.assertTrue(self.ds.set_chat_access(True))
+        after = json.loads(self.ds.MARKER.read_text())
+        self.assertEqual({**before, "chat_access": True}, after)  # nothing else changed
+        self.assertEqual(oct(self.ds.MARKER.stat().st_mode & 0o777), "0o600")
+        self.assertEqual(len(room_chat_args(data, room, "codex")), 12)
+        self.assertTrue(self.ds.set_chat_access(False))
+        self.assertEqual(room_chat_args(data, room, "codex"), [])
+        self.assertEqual(sorted(p.name for p in data.iterdir()), ["desktop-pairing.json", "desktop-room"])
+
+    def test_existing_install_is_asked_once(self):
+        self.assertFalse(self.ds.chat_access_unasked())  # not set up: no question
+        self.ds.MARKER.parent.mkdir(parents=True)
+        old = {"hooks": {}, "created_policy": True, "chat_access": False}  # written by an older version
+        self.ds.MARKER.write_text(json.dumps(old))
+        self.assertTrue(self.ds.chat_access_unasked())
+        self.ds.set_chat_access(False)  # "Keep asking"
+        self.assertFalse(self.ds.chat_access_unasked())
+        self.ds.MARKER.write_text(json.dumps(old))
+        self.ds.set_chat_access(True)
+        self.assertFalse(self.ds.chat_access_unasked())
+        self.ds.MARKER.write_text(json.dumps({**old, "chat_access": True}))
+        self.assertFalse(self.ds.chat_access_unasked())  # already allowed: never asked
+        self.ds.MARKER.write_text(json.dumps({**old, "preserve_room": True}))
+        self.assertFalse(self.ds.chat_access_unasked())  # flags never apply to a preserved room
+
+    def test_new_setups_are_never_asked_again(self):
+        self.ds.install_action = lambda: True
+        self.ds.enable(chat_access=False)
+        self.assertFalse(self.ds.chat_access_unasked())
 
     def test_cancelled_password_restores_hooks_and_writes_no_marker(self):
         def cancelled():

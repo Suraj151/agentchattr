@@ -190,7 +190,21 @@ class Server:
             child.wait(timeout=5)
 
 
+def enable_page_gc(env=os.environ) -> None:
+    """Let the chat page request garbage collection (see static/desktop.js).
+
+    Measured: Qt WebEngine never collected the page's discarded DOM in this app,
+    so render memory grew ~1 MB per chat update (1.1 GB -> 0.2 GB after one GC).
+    The flag only exposes window.gc() to our own page; nothing else changes.
+    """
+    flags = env.get("QTWEBENGINE_CHROMIUM_FLAGS", "").split()
+    if not any(f.startswith("--js-flags=") for f in flags):
+        flags.append("--js-flags=--expose-gc")
+    env["QTWEBENGINE_CHROMIUM_FLAGS"] = " ".join(flags)
+
+
 def launch(server, *, services=False):
+    enable_page_gc()
     with Instance(server.data / ".desktop") as instance:
         if not instance:
             return
@@ -262,6 +276,27 @@ def normalize_room_env():
             os.environ[key] = str(Path(os.environ[key]).resolve())
 
 
+def ensure_tools(desktop_tools, run=subprocess.run, required=None) -> None:
+    """Check the agent tools on every launch; repair through first-run setup if one is gone.
+
+    Cheap when everything is present (a JSON read and three stat calls). When a tool is
+    missing, setup asks before installing and reports a clear error if it cannot.
+    """
+    if os.environ.get("AGENTCHATTR_SKIP_TOOL_CHECK") == "1":
+        return
+    if required is None:
+        from desktop_deps import NAMES as required  # no tmux on Windows
+    found = desktop_tools()
+    if all(name in found for name in required):
+        return
+    status = run([sys.executable, str(ROOT / "desktop_first_run.py")], cwd=ROOT).returncode
+    found = desktop_tools()
+    missing = [name for name in required if name not in found]
+    if status or missing:
+        raise StartupError("Required tools are not ready: " + (", ".join(missing) or "setup was cancelled") +
+                           ". Reopen AgentChattr to retry setup, or run install_desktop.py again.")
+
+
 def main():
     from config_loader import desktop_tools
     desktop_tools()
@@ -276,6 +311,8 @@ def main():
     try:
         apply_cli_overrides()
         normalize_room_env()
+        if not args.check:
+            ensure_tools(desktop_tools)  # before reading config: repair can change the room marker
         server = Server(load_config(ROOT))
         if args.check:
             import webview
@@ -287,12 +324,16 @@ def main():
         return 0
     except Exception as exc:
         message = f"AgentChattr could not start.\n\n{exc}"
+        if isinstance(exc, ImportError):
+            message += "\n\nA desktop package is missing. Run install_desktop.py again to repair it."
         if sys.stderr:
             print(message, file=sys.stderr)
         if not args.check and os.environ.get("QT_QPA_PLATFORM") != "offscreen":
             with contextlib.suppress(Exception):
                 from qtpy.QtWidgets import QApplication, QMessageBox
                 app = QApplication.instance() or QApplication([])
+                from desktop_ui import widen_dialogs
+                widen_dialogs(app)
                 QMessageBox.critical(None, "AgentChattr", message)
         return 1
 

@@ -114,7 +114,7 @@ class RealGui(unittest.TestCase):
         self.assertTrue(r["url"].startswith("http://127.0.0.1:"), r)
         self.assertEqual(r["api_status"]["agents"][0]["name"], "claude")
         self.assertNotIn("SECRET", json.dumps(r["api_status"]))
-        self.assertEqual(sorted(r["api_keys"]), ["notifications", "status"])
+        self.assertEqual(sorted(r["api_keys"]), ["notifications", "request_stop", "status"])
         self.assertEqual(r["title"], "AgentChattr (1 waiting)")
 
     def test_no_tray_close_quits_cleanly(self):
